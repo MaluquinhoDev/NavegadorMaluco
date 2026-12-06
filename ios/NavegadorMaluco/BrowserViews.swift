@@ -29,7 +29,26 @@ struct BrowserHomeView: View {
                             Text(String(format: "%.2g×", rate)).tag(rate)
                         }
                     }
-                } label: { Image(systemName: "speedometer") }
+                    Divider()
+                    Picker("Proteção de pop-ups", selection: Binding(
+                        get: { store.popupModeForSelectedSite },
+                        set: { store.setPopupModeForSelectedSite($0) }
+                    )) {
+                        ForEach(PopupProtectionMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    if store.blockedPopups > 0 {
+                        Text("\(store.blockedPopups) pop-ups bloqueados nesta sessão")
+                    }
+                } label: {
+                    Image(systemName: "hand.raised")
+                        .overlay(alignment: .topTrailing) {
+                            if store.blockedPopups > 0 {
+                                Circle().fill(.red).frame(width: 7, height: 7).offset(x: 3, y: -2)
+                            }
+                        }
+                }
             }
             .padding(.horizontal, 14).padding(.vertical, 11)
             .background(Color(.secondarySystemBackground))
