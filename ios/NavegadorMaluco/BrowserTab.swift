@@ -17,7 +17,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     var onOpenNewTab: ((WKWebViewConfiguration, URL?, URL?, Bool) -> WKWebView?)?
     var onClosePopup: (() -> Void)?
 
-    init(focusEnabled: Bool, playbackRate: Double, configuration suppliedConfiguration: WKWebViewConfiguration? = nil, websiteDataStore: WKWebsiteDataStore? = nil, isPrivate: Bool = false, groupID: UUID) {\n        self.isPrivate = isPrivate\n        self.groupID = groupID
+    init(focusEnabled: Bool, playbackRate: Double, configuration suppliedConfiguration: WKWebViewConfiguration? = nil, websiteDataStore: WKWebsiteDataStore? = nil, isPrivate: Bool = false, groupID: UUID) {
+        self.isPrivate = isPrivate
+        self.groupID = groupID
         let configuration: WKWebViewConfiguration
         if let suppliedConfiguration {
             configuration = suppliedConfiguration
