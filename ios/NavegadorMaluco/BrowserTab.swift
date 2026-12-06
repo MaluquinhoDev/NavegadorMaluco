@@ -13,6 +13,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     @Published var canGoForward = false
     var groupID: UUID
     var isPrivate: Bool
+    var isDesktopSite = false
     var onPageUpdate: ((String, String) -> Void)?
     var onOpenNewTab: ((WKWebViewConfiguration, URL?, URL?, Bool) -> WKWebView?)?
     var onClosePopup: (() -> Void)?
@@ -43,6 +44,36 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     }
 
     func load(_ url: URL) { webView.load(URLRequest(url: url)) }
+
+    func setDesktopSite(_ enabled: Bool) {
+        isDesktopSite = enabled
+        webView.customUserAgent = enabled
+            ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+            : nil
+        webView.reload()
+    }
+
+    func setPageZoom(_ zoom: CGFloat) {
+        webView.pageZoom = zoom
+    }
+
+    func find(_ text: String, completion: @escaping (Bool) -> Void) {
+        let configuration = WKFindConfiguration()
+        configuration.caseSensitive = false
+        configuration.backwards = false
+        webView.find(text, configuration: configuration) { result in
+            completion(result.matchFound)
+        }
+    }
+
+    func createPDF(completion: @escaping (Data?) -> Void) {
+        webView.createPDF(configuration: WKPDFConfiguration()) { result in
+            switch result {
+            case .success(let data): completion(data)
+            case .failure: completion(nil)
+            }
+        }
+    }
 
     func setFocusEnabled(_ enabled: Bool) {
         let value = enabled ? "true" : "false"
