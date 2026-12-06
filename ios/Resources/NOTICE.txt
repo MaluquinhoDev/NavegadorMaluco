@@ -1,0 +1,7 @@
+Readability
+Copyright (c) 2010 Arc90 Inc
+Copyright (c) 2010-2026 Mozilla and Contributors
+
+DOMPurify
+Copyright (c) 2015 Mario Heiderich and contributors
+Licensed under either Apache License 2.0 or Mozilla Public License 2.0.
