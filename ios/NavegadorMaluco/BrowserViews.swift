@@ -3,43 +3,81 @@ import WebKit
 
 struct BrowserHomeView: View {
     @StateObject private var store = BrowserStore()
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var showTabs = false
     @State private var showBookmarks = false
     @State private var showHistory = false
     @State private var showGroups = false
-    @State private var showNewGroup = false
-    @State private var newGroupName = ""
+    @State private var showFind = false
+    @State private var findText = ""
     @FocusState private var addressFocused: Bool
+
+    private var compactHeight: Bool { verticalSizeClass == .compact }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 9) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Pesquisar ou digitar endereço", text: $store.addressText)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .keyboardType(.URL).submitLabel(.go).focused($addressFocused)
-                    .onSubmit { store.navigate(store.addressText); addressFocused = false }
-                Button {
-                    store.navigate(store.addressText)
-                    addressFocused = false
-                } label: { Image(systemName: "arrow.right.circle.fill").font(.title3) }
-                Button { showHistory = true } label: { Image(systemName: "clock.arrow.circlepath") }
-                Button { showBookmarks = true } label: { Image(systemName: "bookmarks") }
+            HStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Pesquisar ou digitar endereço", text: $store.addressText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .submitLabel(.go)
+                        .focused($addressFocused)
+                        .onSubmit { navigateAddress() }
+                        .accessibilityLabel("Endereço ou pesquisa")
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 46)
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+
+                Button(action: navigateAddress) {
+                    Image(systemName: "arrow.right").font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 46)
+                }
+                .accessibilityLabel("Ir para endereço")
+
                 Menu {
                     Section("Navegação") {
                         Button { store.createTab() } label: { Label("Nova aba", systemImage: "plus") }
                         Button { store.createPrivateTab() } label: { Label("Nova aba privada", systemImage: "theatermasks") }
+                        Button { showTabs = true } label: { Label("Todas as abas", systemImage: "square.on.square") }
+                        Button { showGroups = true } label: { Label("Janelas e grupos", systemImage: "rectangle.3.group") }
+                        Button { showHistory = true } label: { Label("Histórico", systemImage: "clock") }
+                        Button { showBookmarks = true } label: { Label("Favoritos", systemImage: "bookmarks") }
                         Button { store.restoreClosedTab() } label: { Label("Reabrir aba fechada", systemImage: "arrow.uturn.backward") }
                             .disabled(store.closedTabs.isEmpty)
-                        Button { showGroups = true } label: { Label("Janelas e grupos", systemImage: "rectangle.3.group") }
                     }
-                    Section("Ferramentas") {
-                        Picker("Velocidade do vídeo", selection: Binding(
+                    Section("Ferramentas da página") {
+                        Button { showFind = true } label: { Label("Buscar nesta página", systemImage: "text.magnifyingglass") }
+                        Button { store.openReader() } label: { Label("Modo de leitura", systemImage: "text.alignleft") }
+                        Button { store.setDesktopSite(!store.desktopSiteEnabled) } label: {
+                            Label(store.desktopSiteEnabled ? "Versão para celular" : "Solicitar site para computador",
+                                  systemImage: "desktopcomputer")
+                        }
+                        Picker("Zoom da página", selection: Binding(
+                            get: { store.pageZoom }, set: { store.setPageZoom($0) }
+                        )) {
+                            ForEach([0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75], id: \.self) { zoom in
+                                Text("\(Int(zoom * 100))%").tag(zoom)
+                            }
+                        }
+                        Button { store.exportCurrentPageAsPDF() } label: { Label("Salvar página em PDF", systemImage: "doc.richtext") }
+                        Button { store.shareCurrentPage() } label: { Label("Compartilhar página", systemImage: "square.and.arrow.up") }
+                    }
+                    Section("Mídia e proteção") {
+                        Picker("Velocidade de vídeo", selection: Binding(
                             get: { store.playbackRate }, set: { store.setPlaybackRate($0) }
                         )) {
                             ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5], id: \.self) { rate in
                                 Text(String(format: "%.2g×", rate)).tag(rate)
                             }
+                        }
+                        Button { store.toggleFocus() } label: {
+                            Label(store.focusEnabled ? "Desativar foco no YouTube" : "Ativar foco no YouTube",
+                                  systemImage: "line.3.horizontal.decrease.circle")
                         }
                         Picker("Proteção de pop-ups", selection: Binding(
                             get: { store.popupModeForSelectedSite }, set: { store.setPopupModeForSelectedSite($0) }
@@ -47,73 +85,77 @@ struct BrowserHomeView: View {
                             ForEach(PopupProtectionMode.allCases) { mode in Text(mode.title).tag(mode) }
                         }
                         if store.blockedPopups > 0 {
-                            Text("\(store.blockedPopups) pop-ups bloqueados nesta sessão")
+                            Label("\(store.blockedPopups) pop-ups bloqueados", systemImage: "shield.lefthalf.filled")
                         }
                     }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .overlay(alignment: .topTrailing) {
-                            if store.blockedPopups > 0 {
-                                Circle().fill(.red).frame(width: 7, height: 7).offset(x: 3, y: -2)
-                            }
-                        }
+                    Image(systemName: "ellipsis").font(.system(size: 18, weight: .bold))
+                        .frame(width: 44, height: 46)
+                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
                 }
+                .accessibilityLabel("Mais ferramentas")
             }
-            .padding(.horizontal, 14).padding(.vertical, 11)
-            .background(Color(.secondarySystemBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 15))
-            .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 5)
+            .frame(maxWidth: horizontalSizeClass == .regular ? 900 : .infinity)
+            .padding(.horizontal, 12)
+            .padding(.top, compactHeight ? 3 : 8)
+            .padding(.bottom, 5)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Image(systemName: store.selectedGroup?.isPrivate == true ? "theatermasks" : "folder")
-                    .font(.caption)
+                    .foregroundStyle(store.selectedGroup?.isPrivate == true ? Color.purple : Color.secondary)
                 Text(store.selectedGroup?.name ?? "Principal")
-                    .font(.caption.weight(.medium)).lineLimit(1)
+                    .font(.caption.weight(.semibold)).lineLimit(1)
                 Text("·").foregroundStyle(.secondary)
-                Text("\(store.visibleTabs.count) abas")
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
+                Text("\(store.visibleTabs.count) abas").font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                if store.selectedTab?.isDesktopSite == true {
+                    Label("Desktop", systemImage: "desktopcomputer").font(.caption2).foregroundStyle(.secondary)
+                }
                 Button { showGroups = true } label: {
                     Image(systemName: "chevron.down").font(.caption.weight(.bold))
+                        .frame(width: 40, height: 40).contentShape(Rectangle())
                 }
+                .accessibilityLabel("Selecionar grupo de abas")
             }
-            .padding(.horizontal, 18).padding(.bottom, 6)
+            .frame(maxWidth: horizontalSizeClass == .regular ? 900 : .infinity)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 42)
 
             if let tab = store.selectedTab {
                 BrowserWebView(tab: tab).id(tab.id)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ContentUnavailableView("Nova aba", systemImage: "globe")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
             Divider()
-            HStack(spacing: 0) {
-                toolButton("chevron.left", disabled: store.selectedTab?.canGoBack != true) { store.goBack() }
-                toolButton("chevron.right", disabled: store.selectedTab?.canGoForward != true) { store.goForward() }
-                toolButton(store.selectedTab?.isLoading == true ? "xmark" : "arrow.clockwise") {
+            HStack(spacing: 4) {
+                toolButton("chevron.left", title: "Voltar", disabled: store.selectedTab?.canGoBack != true) { store.goBack() }
+                toolButton("chevron.right", title: "Avançar", disabled: store.selectedTab?.canGoForward != true) { store.goForward() }
+                toolButton(store.selectedTab?.isLoading == true ? "xmark" : "arrow.clockwise",
+                           title: store.selectedTab?.isLoading == true ? "Parar" : "Recarregar") {
                     if store.selectedTab?.isLoading == true { store.stopLoading() } else { store.reload() }
                 }
-                toolButton(store.isBookmarked(store.selectedTab) ? "bookmark.fill" : "bookmark") { store.toggleBookmark() }
-                toolButton("text.alignleft") { store.openReader() }
-                toolButton("line.3.horizontal.decrease.circle", active: store.focusEnabled) { store.toggleFocus() }
-                toolButton("clock") { showHistory = true }
-                toolButton("square.on.square", badge: store.visibleTabs.count) { showTabs = true }
+                toolButton(store.isBookmarked(store.selectedTab) ? "bookmark.fill" : "bookmark",
+                           title: "Favorito", active: store.isBookmarked(store.selectedTab)) { store.toggleBookmark() }
+                toolButton("square.on.square", title: "Abas", badge: store.visibleTabs.count) { showTabs = true }
             }
-            .padding(.vertical, 9).background(Color(.systemBackground))
+            .frame(maxWidth: horizontalSizeClass == .regular ? 700 : .infinity)
+            .padding(.horizontal, 8)
+            .padding(.top, 4)
+            .padding(.bottom, compactHeight ? 2 : 5)
+            .background(Color(uiColor: .secondarySystemBackground))
         }
-        .background(Color(.systemBackground)).preferredColorScheme(.dark)
-        .sheet(isPresented: $showTabs) { TabListView(store: store).presentationDetents([.medium, .large]) }
-        .sheet(isPresented: $showBookmarks) { BookmarkListView(store: store).presentationDetents([.medium, .large]) }
-        .sheet(isPresented: $showHistory) { HistoryListView(store: store).presentationDetents([.medium, .large]) }
-        .sheet(isPresented: $showGroups) { GroupManagerView(store: store).presentationDetents([.medium, .large]) }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemBackground))
+        .sheet(isPresented: $showTabs) { TabListView(store: store).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
+        .sheet(isPresented: $showBookmarks) { BookmarkListView(store: store).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
+        .sheet(isPresented: $showHistory) { HistoryListView(store: store).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
+        .sheet(isPresented: $showGroups) { GroupManagerView(store: store).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
+        .sheet(isPresented: $showFind) { FindInPageSheet(store: store, query: $findText).presentationDetents([.medium]).presentationDragIndicator(.visible) }
+        .sheet(isPresented: $store.showShareSheet) { ActivityShareSheet(items: store.shareItems) }
         .sheet(item: $store.readerDocument) { ReaderSheet(document: $0) }
-        .alert("Novo grupo de abas", isPresented: $showNewGroup) {
-            TextField("Nome do grupo", text: $newGroupName)
-            Button("Cancelar", role: .cancel) { newGroupName = "" }
-            Button("Criar") {
-                store.createGroup(name: newGroupName)
-                newGroupName = ""
-            }
-        }
         .alert("Modo de leitura", isPresented: Binding(
             get: { store.readerError != nil }, set: { if !$0 { store.readerError = nil } }
         )) {
@@ -121,22 +163,71 @@ struct BrowserHomeView: View {
         } message: { Text(store.readerError ?? "") }
     }
 
-    private func toolButton(_ symbol: String, disabled: Bool = false, active: Bool = false,
-                            badge: Int? = nil, action: @escaping () -> Void) -> some View {
+    private func navigateAddress() {
+        store.navigate(store.addressText)
+        addressFocused = false
+    }
+
+    private func toolButton(_ symbol: String, title: String, disabled: Bool = false,
+                            active: Bool = false, badge: Int? = nil,
+                            action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 18, weight: .medium))
-                .foregroundStyle(active ? .cyan : .primary)
-                .frame(maxWidth: .infinity).contentShape(Rectangle())
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(active ? Color.accentColor : Color.primary)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .contentShape(Rectangle())
                 .overlay(alignment: .topTrailing) {
                     if let badge {
                         Text("\(badge)").font(.system(size: 9, weight: .bold))
-                            .padding(3).background(.cyan, in: Circle()).foregroundStyle(.black)
-                            .offset(x: -4, y: -7)
+                            .padding(3).background(Color.accentColor, in: Circle()).foregroundStyle(.white)
+                            .offset(x: -4, y: 1)
                     }
                 }
         }
-        .disabled(disabled).opacity(disabled ? 0.35 : 1)
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.35 : 1)
+        .accessibilityLabel(title)
     }
+}
+
+struct FindInPageSheet: View {
+    @ObservedObject var store: BrowserStore
+    @Binding var query: String
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var fieldFocused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Pesquisar no conteúdo atual") {
+                    TextField("Palavra ou expressão", text: $query)
+                        .focused($fieldFocused)
+                        .submitLabel(.search)
+                        .onSubmit { store.findInPage(query) }
+                    Button("Localizar") { store.findInPage(query) }
+                        .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if !store.findStatus.isEmpty {
+                        Text(store.findStatus).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("Buscar na página")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("Concluir") { dismiss() } }
+            }
+        }
+    }
+}
+
+struct ActivityShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 struct BrowserWebView: UIViewRepresentable {
