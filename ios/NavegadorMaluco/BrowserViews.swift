@@ -192,7 +192,7 @@ struct TabListView: View {
                         } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: tab.isPrivate ? "theatermasks" : "globe")
-                                    .foregroundStyle(tab.isPrivate ? .purple : .secondary)
+                                    .foregroundStyle(tab.isPrivate ? Color.purple : Color.secondary)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(tab.title).foregroundStyle(.primary).lineLimit(1)
                                     Text(tab.address.isEmpty ? "Nova aba" : tab.address)
@@ -209,7 +209,7 @@ struct TabListView: View {
                             Button { store.closeOtherTabs(keeping: tab.id) } label: { Label("Fechar outras abas", systemImage: "xmark.circle") }
                             if store.tabGroups.count > 1 {
                                 Menu("Mover para grupo") {
-                                    ForEach(store.tabGroups) { group in
+                                    ForEach(store.tabGroups.filter { $0.isPrivate == tab.isPrivate }) { group in
                                         Button(group.name) { store.moveTab(tab.id, to: group.id) }
                                     }
                                 }
@@ -347,7 +347,6 @@ struct GroupManagerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showNewGroup = false
     @State private var groupName = ""
-    @State private var makePrivate = false
 
     var body: some View {
         NavigationStack {
@@ -400,14 +399,17 @@ struct GroupManagerView: View {
             .alert("Criar janela ou grupo", isPresented: $showNewGroup) {
                 TextField("Nome", text: $groupName)
                 Toggle("Navegação privada", isOn: $makePrivate)
-                Button("Cancelar", role: .cancel) { groupName = ""; makePrivate = false }
-                Button("Criar") {
-                    store.createGroup(name: groupName, isPrivate: makePrivate)
+                Button("Cancelar", role: .cancel) { groupName = "" }
+                Button("Criar grupo") {
+                    store.createGroup(name: groupName, isPrivate: false)
                     groupName = ""
-                    makePrivate = false
+                }
+                Button("Criar grupo privado") {
+                    store.createGroup(name: groupName, isPrivate: true)
+                    groupName = ""
                 }
             } message: {
-                Text("Cada grupo mantém suas próprias abas. Grupos privados usam armazenamento temporário.")
+                Text("Cada grupo mantém suas próprias abas. Grupos privados usam armazenamento temporário e não são salvos na próxima sessão.")
             }
         }
     }
