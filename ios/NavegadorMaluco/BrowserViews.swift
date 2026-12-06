@@ -28,7 +28,7 @@ struct BrowserHomeView: View {
                 Menu {
                     Section("Navegação") {
                         Button { store.createTab() } label: { Label("Nova aba", systemImage: "plus") }
-                        Button { store.createTab(isPrivate: true) } label: { Label("Nova aba privada", systemImage: "theatermasks") }
+                        Button { store.createPrivateTab() } label: { Label("Nova aba privada", systemImage: "theatermasks") }
                         Button { store.restoreClosedTab() } label: { Label("Reabrir aba fechada", systemImage: "arrow.uturn.backward") }
                             .disabled(store.closedTabs.isEmpty)
                         Button { showGroups = true } label: { Label("Janelas e grupos", systemImage: "rectangle.3.group") }
@@ -236,6 +236,9 @@ struct TabListView: View {
                         Button { store.createTab() } label: { Label("Nova aba", systemImage: "plus") }
                         Button { store.createTab(isPrivate: store.selectedGroup?.isPrivate ?? false) } label: {
                             Label("Nova aba neste grupo", systemImage: "rectangle.badge.plus")
+                        }
+                        Button { store.createPrivateTab() } label: {
+                            Label("Nova aba privada", systemImage: "theatermasks")
                         }
                         Button { store.restoreClosedTab() } label: { Label("Reabrir aba fechada", systemImage: "arrow.uturn.backward") }
                             .disabled(store.closedTabs.isEmpty)
