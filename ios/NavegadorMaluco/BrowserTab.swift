@@ -12,7 +12,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     @Published var canGoBack = false
     @Published var canGoForward = false
     var onPageUpdate: ((String, String) -> Void)?
-    var onOpenNewTab: ((URL?) -> Void)?
+    var onOpenNewTab: ((WKWebViewConfiguration, URL?, URL?, Bool) -> WKWebView?)?\n    var onClosePopup: (() -> Void)?
 
     init(focusEnabled: Bool, playbackRate: Double) {
         let controller = WKUserContentController()
@@ -99,7 +99,15 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         isLoading = false; refreshNavigationState()
     }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        onOpenNewTab?(navigationAction.request.url); return nil
+        // WebKit não expõe um sinal universal de gesto para window.open.
+        // Link e envio de formulário são os sinais nativos mais confiáveis disponíveis.
+        let hasUserGesture = navigationAction.navigationType == .linkActivated ||
+            navigationAction.navigationType == .formSubmitted
+        return onOpenNewTab?(configuration, navigationAction.request.url, webView.url, hasUserGesture)
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        onClosePopup?()
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if let scheme = navigationAction.request.url?.scheme?.lowercased(), ["javascript", "file"].contains(scheme) {
