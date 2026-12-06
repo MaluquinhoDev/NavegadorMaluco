@@ -11,16 +11,27 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     @Published var isLoading = false
     @Published var canGoBack = false
     @Published var canGoForward = false
+    var groupID: UUID
+    var isPrivate: Bool
+    var isDesktopSite = false
     var onPageUpdate: ((String, String) -> Void)?
-    var onOpenNewTab: ((URL?) -> Void)?
+    var onOpenNewTab: ((WKWebViewConfiguration, URL?, URL?, Bool) -> WKWebView?)?
+    var onClosePopup: (() -> Void)?
 
-    init(focusEnabled: Bool, playbackRate: Double) {
-        let controller = WKUserContentController()
-        controller.addUserScript(WKUserScript(source: Self.youtubeFocusScript(enabled: focusEnabled), injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        controller.addUserScript(WKUserScript(source: Self.playbackScript(rate: playbackRate), injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        let configuration = WKWebViewConfiguration()
-        configuration.userContentController = controller
-        configuration.websiteDataStore = .default()
+    init(focusEnabled: Bool, playbackRate: Double, configuration suppliedConfiguration: WKWebViewConfiguration? = nil, websiteDataStore: WKWebsiteDataStore? = nil, isPrivate: Bool = false, groupID: UUID) {
+        self.isPrivate = isPrivate
+        self.groupID = groupID
+        let configuration: WKWebViewConfiguration
+        if let suppliedConfiguration {
+            configuration = suppliedConfiguration
+        } else {
+            let controller = WKUserContentController()
+            controller.addUserScript(WKUserScript(source: Self.youtubeFocusScript(enabled: focusEnabled), injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            controller.addUserScript(WKUserScript(source: Self.playbackScript(rate: playbackRate), injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            configuration = WKWebViewConfiguration()
+            configuration.userContentController = controller
+            configuration.websiteDataStore = websiteDataStore ?? .default()
+        }
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         webView.navigationDelegate = self
@@ -33,6 +44,34 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     }
 
     func load(_ url: URL) { webView.load(URLRequest(url: url)) }
+
+    func setDesktopSite(_ enabled: Bool) {
+        isDesktopSite = enabled
+        webView.reload()
+    }
+
+    func setPageZoom(_ zoom: CGFloat) {
+        webView.pageZoom = zoom
+    }
+
+    func find(_ text: String, completion: @escaping (Bool) -> Void) {
+        let configuration = WKFindConfiguration()
+        configuration.caseSensitive = false
+        configuration.backwards = false
+        configuration.wraps = true
+        webView.find(text, configuration: configuration) { result in
+            completion(result.matchFound)
+        }
+    }
+
+    func createPDF(completion: @escaping (Data?) -> Void) {
+        webView.createPDF(configuration: WKPDFConfiguration()) { result in
+            switch result {
+            case .success(let data): completion(data)
+            case .failure: completion(nil)
+            }
+        }
+    }
 
     func setFocusEnabled(_ enabled: Bool) {
         let value = enabled ? "true" : "false"
@@ -99,12 +138,25 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         isLoading = false; refreshNavigationState()
     }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        onOpenNewTab?(navigationAction.request.url); return nil
+        // WebKit não expõe um sinal universal de gesto para window.open.
+        // Link e envio de formulário são os sinais nativos mais confiáveis disponíveis.
+        let hasUserGesture = navigationAction.navigationType == .linkActivated ||
+            navigationAction.navigationType == .formSubmitted
+        return onOpenNewTab?(configuration, navigationAction.request.url, webView.url, hasUserGesture)
     }
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+
+    func webViewDidClose(_ webView: WKWebView) {
+        onClosePopup?()
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         if let scheme = navigationAction.request.url?.scheme?.lowercased(), ["javascript", "file"].contains(scheme) {
-            decisionHandler(.cancel)
-        } else { decisionHandler(.allow) }
+            decisionHandler(.cancel, preferences)
+        } else {
+            preferences.preferredContentMode = isDesktopSite ? .desktop : .mobile
+            decisionHandler(.allow, preferences)
+        }
     }
     private func refreshNavigationState() {
         canGoBack = webView.canGoBack; canGoForward = webView.canGoForward
