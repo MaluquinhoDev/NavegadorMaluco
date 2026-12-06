@@ -308,6 +308,20 @@ final class BrowserStore: ObservableObject {
     func reload() { selectedTab?.webView.reload() }
     func stopLoading() { selectedTab?.webView.stopLoading() }
 
+    func clearBrowsingData() {
+        clearHistory()
+        closedTabs.removeAll()
+        persist(closedTabs, key: "nm.ios.closedTabs")
+        UserDefaults.standard.removeObject(forKey: "nm.ios.session")
+        let dataTypes = WKWebsiteDataStore.allWebsiteDataTypes()
+        let stores = [WKWebsiteDataStore.default(), privateWebsiteDataStore]
+        stores.forEach { dataStore in
+            dataStore.fetchDataRecords(ofTypes: dataTypes) { records in
+                dataStore.removeData(ofTypes: dataTypes, for: records, completionHandler: {})
+            }
+        }
+    }
+
     func clearHistory() {
         history.removeAll()
         persist(history, key: "nm.ios.history")
