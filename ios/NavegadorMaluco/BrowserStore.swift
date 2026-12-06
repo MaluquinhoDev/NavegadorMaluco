@@ -140,6 +140,7 @@ final class BrowserStore: ObservableObject {
             selectedGroupID = targetGroupID
             selectedTabID = tab.id
             addressText = url?.absoluteString ?? ""
+            pageZoom = Double(tab.webView.pageZoom)
         }
         if let url { tab.load(url) }
         else if configuration != nil { tab.webView.loadHTMLString("", baseURL: nil) }
@@ -326,6 +327,7 @@ final class BrowserStore: ObservableObject {
             findStatus = "Digite um termo para pesquisar."
             return
         }
+        findStatus = "Pesquisando..."
         tab.find(cleaned) { [weak self] found in
             Task { @MainActor in
                 self?.findStatus = found ? "Correspondência encontrada." : "Nenhuma correspondência encontrada."
