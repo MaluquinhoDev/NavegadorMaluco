@@ -12,15 +12,21 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     @Published var canGoBack = false
     @Published var canGoForward = false
     var onPageUpdate: ((String, String) -> Void)?
-    var onOpenNewTab: ((WKWebViewConfiguration, URL?, URL?, Bool) -> WKWebView?)?\n    var onClosePopup: (() -> Void)?
+    var onOpenNewTab: ((WKWebViewConfiguration, URL?, URL?, Bool) -> WKWebView?)?
+    var onClosePopup: (() -> Void)?
 
-    init(focusEnabled: Bool, playbackRate: Double) {
-        let controller = WKUserContentController()
-        controller.addUserScript(WKUserScript(source: Self.youtubeFocusScript(enabled: focusEnabled), injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        controller.addUserScript(WKUserScript(source: Self.playbackScript(rate: playbackRate), injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        let configuration = WKWebViewConfiguration()
-        configuration.userContentController = controller
-        configuration.websiteDataStore = .default()
+    init(focusEnabled: Bool, playbackRate: Double, configuration suppliedConfiguration: WKWebViewConfiguration? = nil) {
+        let configuration: WKWebViewConfiguration
+        if let suppliedConfiguration {
+            configuration = suppliedConfiguration
+        } else {
+            let controller = WKUserContentController()
+            controller.addUserScript(WKUserScript(source: Self.youtubeFocusScript(enabled: focusEnabled), injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            controller.addUserScript(WKUserScript(source: Self.playbackScript(rate: playbackRate), injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            configuration = WKWebViewConfiguration()
+            configuration.userContentController = controller
+            configuration.websiteDataStore = .default()
+        }
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         webView.navigationDelegate = self
