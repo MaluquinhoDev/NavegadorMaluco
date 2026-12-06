@@ -56,6 +56,10 @@ final class BrowserStore: ObservableObject {
     @Published var readerDocument: ReaderDocument?
     @Published var readerError: String?
     @Published var blockedPopups = 0
+    @Published var findStatus = ""
+    @Published var shareItems: [Any] = []
+    @Published var showShareSheet = false
+    @Published var pageZoom: Double = 1.0
 
     private let privateWebsiteDataStore = WKWebsiteDataStore.nonPersistent()
 
@@ -229,6 +233,7 @@ final class BrowserStore: ObservableObject {
         selectedGroupID = tab.groupID
         selectedTabID = id
         addressText = tab.address
+        pageZoom = Double(tab.webView.pageZoom)
     }
 
     func closeTab(_ id: UUID, remember: Bool = true) {
@@ -301,6 +306,60 @@ final class BrowserStore: ObservableObject {
         }
         addressText = destination.absoluteString
         tab.load(destination)
+    }
+
+    func setDesktopSite(_ enabled: Bool) {
+        selectedTab?.setDesktopSite(enabled)
+    }
+
+    var desktopSiteEnabled: Bool { selectedTab?.isDesktopSite ?? false }
+
+    func setPageZoom(_ zoom: Double) {
+        let clamped = min(max(zoom, 0.75), 1.75)
+        pageZoom = clamped
+        selectedTab?.setPageZoom(CGFloat(clamped))
+    }
+
+    func findInPage(_ query: String) {
+        let cleaned = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, let tab = selectedTab else {
+            findStatus = "Digite um termo para pesquisar."
+            return
+        }
+        tab.find(cleaned) { [weak self] found in
+            Task { @MainActor in
+                self?.findStatus = found ? "Correspondência encontrada." : "Nenhuma correspondência encontrada."
+            }
+        }
+    }
+
+    func shareCurrentPage() {
+        guard let tab = selectedTab, !tab.address.isEmpty else { return }
+        shareItems = [URL(string: tab.address) ?? tab.address]
+        showShareSheet = true
+    }
+
+    func exportCurrentPageAsPDF() {
+        guard let tab = selectedTab else { return }
+        tab.createPDF { [weak self, weak tab] data in
+            guard let self, let tab, let data else {
+                Task { @MainActor in self?.readerError = "Não foi possível gerar o PDF desta página." }
+                return
+            }
+            let safeName = tab.title.replacingOccurrences(of: "/", with: "-")
+                .replacingOccurrences(of: ":", with: "-")
+            let fileURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(safeName.prefix(48))-\(UUID().uuidString.prefix(8)).pdf")
+            do {
+                try data.write(to: fileURL, options: .atomic)
+                Task { @MainActor in
+                    self.shareItems = [fileURL]
+                    self.showShareSheet = true
+                }
+            } catch {
+                Task { @MainActor in self.readerError = "Não foi possível salvar o PDF temporário." }
+            }
+        }
     }
 
     func goBack() { selectedTab?.webView.goBack() }
