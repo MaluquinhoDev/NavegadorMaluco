@@ -398,7 +398,6 @@ struct GroupManagerView: View {
             }
             .alert("Criar janela ou grupo", isPresented: $showNewGroup) {
                 TextField("Nome", text: $groupName)
-                Toggle("Navegação privada", isOn: $makePrivate)
                 Button("Cancelar", role: .cancel) { groupName = "" }
                 Button("Criar grupo") {
                     store.createGroup(name: groupName, isPrivate: false)
