@@ -242,7 +242,7 @@ final class BrowserStore: ObservableObject {
     }
 
     func closeOtherTabs(keeping id: UUID) {
-        let others = tabs.filter { $0.id != id }.map(\\.id)
+        let others = tabs.filter { $0.id != id }.map(\.id)
         others.forEach { closeTab($0, remember: false) }
         selectTab(id)
     }
