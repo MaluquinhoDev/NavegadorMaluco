@@ -188,20 +188,20 @@ final class BrowserStore: ObservableObject {
     var popupModeForSelectedSite: PopupProtectionMode {
         let host = PopupProtection.host(for: URL(string: selectedTab?.address ?? ""))
         guard let host else { return .automatic }
-        let raw = UserDefaults.standard.string(forKey: "nm.ios.popupProtection.\\(host)") ?? "automatic"
+        let raw = UserDefaults.standard.string(forKey: "nm.ios.popupProtection.\(host)") ?? "automatic"
         return PopupProtectionMode(rawValue: raw) ?? .automatic
     }
 
     func setPopupModeForSelectedSite(_ mode: PopupProtectionMode) {
         guard let host = PopupProtection.host(for: URL(string: selectedTab?.address ?? "")) else { return }
-        UserDefaults.standard.set(mode.rawValue, forKey: "nm.ios.popupProtection.\\(host)")
+        UserDefaults.standard.set(mode.rawValue, forKey: "nm.ios.popupProtection.\(host)")
     }
 
     private func openPopup(parent: BrowserTab, configuration: WKWebViewConfiguration, destination: URL?,
                            source: URL?, hasUserGesture: Bool) -> WKWebView? {
         let host = PopupProtection.host(for: source)
-        let rawMode = host.flatMap {
-            UserDefaults.standard.string(forKey: "nm.ios.popupProtection.\\($0)")
+        let rawMode = host.flatMap { hostName in
+            UserDefaults.standard.string(forKey: "nm.ios.popupProtection.\(hostName)")
         } ?? PopupProtectionMode.automatic.rawValue
         let mode = PopupProtectionMode(rawValue: rawMode) ?? .automatic
         guard !PopupProtection.shouldBlock(destination: destination, source: source,
