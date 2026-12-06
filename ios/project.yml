@@ -16,8 +16,12 @@ targets:
     platform: iOS
     sources:
       - path: NavegadorMaluco
+    resources:
       - path: Resources/Readability.js
       - path: Resources/DOMPurify.min.js
+      - path: Resources/LICENSE-Readability.txt
+      - path: Resources/LICENSE-DOMPurify.txt
+      - path: Resources/NOTICE.txt
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.maluquinho.navegadormaluco.ios
