@@ -29,6 +29,7 @@ final class BrowserStore: ObservableObject {
     @Published var playbackRate = 1.0
     @Published var readerDocument: ReaderDocument?
     @Published var readerError: String?
+    @Published var blockedPopups = 0
 
     var selectedTab: BrowserTab? { tabs.first(where: { $0.id == selectedTabID }) }
 
@@ -41,8 +42,8 @@ final class BrowserStore: ObservableObject {
         createTab()
     }
 
-    func createTab(url: URL? = nil) {
-        let tab = BrowserTab(focusEnabled: focusEnabled, playbackRate: playbackRate)
+    func createTab(url: URL? = nil, configuration: WKWebViewConfiguration? = nil) -> BrowserTab {
+        let tab = BrowserTab(focusEnabled: focusEnabled, playbackRate: playbackRate, configuration: configuration)
         tab.onPageUpdate = { [weak self, weak tab] title, address in
             guard let self, let tab else { return }
             if self.selectedTabID == tab.id { self.addressText = address }
@@ -51,10 +52,47 @@ final class BrowserStore: ObservableObject {
             self.history = Array(self.history.prefix(500))
             self.persist(self.history, key: "nm.ios.history")
         }
-        tab.onOpenNewTab = { [weak self] destination in self?.createTab(url: destination) }
+        tab.onOpenNewTab = { [weak self] configuration, destination, source, hasUserGesture in
+            self?.openPopup(configuration: configuration, destination: destination,
+                            source: source, hasUserGesture: hasUserGesture)
+        }
+        tab.onClosePopup = { [weak self, weak tab] in
+            guard let tab else { return }
+            self?.closeTab(tab.id)
+        }
         tabs.append(tab); selectedTabID = tab.id
         addressText = url?.absoluteString ?? ""
         if let url { tab.load(url) }
+        else if configuration != nil { tab.webView.loadHTMLString("", baseURL: nil) }
+        return tab
+    }
+
+    var popupModeForSelectedSite: PopupProtectionMode {
+        let host = PopupProtection.host(for: URL(string: selectedTab?.address ?? ""))
+        guard let host else { return .automatic }
+        let raw = UserDefaults.standard.string(forKey: "nm.ios.popupProtection.\(host)") ?? "automatic"
+        return PopupProtectionMode(rawValue: raw) ?? .automatic
+    }
+
+    func setPopupModeForSelectedSite(_ mode: PopupProtectionMode) {
+        guard let host = PopupProtection.host(for: URL(string: selectedTab?.address ?? "")) else { return }
+        UserDefaults.standard.set(mode.rawValue, forKey: "nm.ios.popupProtection.\(host)")
+    }
+
+    private func openPopup(configuration: WKWebViewConfiguration, destination: URL?,
+                           source: URL?, hasUserGesture: Bool) -> WKWebView? {
+        let host = PopupProtection.host(for: source)
+        let rawMode = host.flatMap {
+            UserDefaults.standard.string(forKey: "nm.ios.popupProtection.\($0)")
+        } ?? PopupProtectionMode.automatic.rawValue
+        let mode = PopupProtectionMode(rawValue: rawMode) ?? .automatic
+
+        guard !PopupProtection.shouldBlock(destination: destination, source: source,
+                                           mode: mode, hasUserGesture: hasUserGesture) else {
+            blockedPopups += 1
+            return nil
+        }
+        return createTab(url: destination, configuration: configuration).webView
     }
 
     func selectTab(_ id: UUID) {
