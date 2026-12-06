@@ -149,7 +149,7 @@ struct BrowserHomeView: View {
             .background(Color(uiColor: .secondarySystemBackground))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemBackground))
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .sheet(isPresented: $showTabs) { TabListView(store: store).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
         .sheet(isPresented: $showBookmarks) { BookmarkListView(store: store).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
         .sheet(isPresented: $showHistory) { HistoryListView(store: store).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
