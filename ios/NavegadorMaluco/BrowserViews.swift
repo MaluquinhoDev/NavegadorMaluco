@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import UIKit
 
 struct BrowserHomeView: View {
     @StateObject private var store = BrowserStore()
