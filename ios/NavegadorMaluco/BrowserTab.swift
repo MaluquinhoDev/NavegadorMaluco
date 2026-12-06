@@ -16,7 +16,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     init(focusEnabled: Bool, playbackRate: Double) {
         let controller = WKUserContentController()
-        controller.addUserScript(WKUserScript(source: Self.youtubeFocusScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        controller.addUserScript(WKUserScript(source: Self.youtubeFocusScript(enabled: focusEnabled), injectionTime: .atDocumentStart, forMainFrameOnly: false))
         controller.addUserScript(WKUserScript(source: Self.playbackScript(rate: playbackRate), injectionTime: .atDocumentStart, forMainFrameOnly: false))
         let configuration = WKWebViewConfiguration()
         configuration.userContentController = controller
@@ -64,7 +64,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
                 completion(nil, "Não foi possível identificar o conteúdo principal desta página.")
                 return
             }
-            let byline = article["byline"] as? String ?? ""
+            let rawByline = article["byline"] as? String ?? ""
+            let byline = rawByline.replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
             let safeTitle = title.replacingOccurrences(of: "&", with: "&amp;")
                 .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
             let html = """
@@ -114,11 +116,13 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     h1{font-size:30px}p{color:#a1a1aa}</style><body><h1>Navegador Maluco</h1><p>Pesquise ou digite um endereço acima.</p></body></html>
     """
 
-    private static let youtubeFocusScript = """
+    private static func youtubeFocusScript(enabled: Bool) -> String {
+        let initial = enabled ? "true" : "false"
+        return """
     (() => {
       if (window.__nmFocusInstalled) return;
       window.__nmFocusInstalled = true;
-      window.__nmFocusEnabled = false;
+      window.__nmFocusEnabled = \(initial);
       const style = document.createElement('style');
       style.id = 'nm-focus-style';
       style.textContent = 'ytd-browse[page-subtype="home"] ytd-rich-grid-renderer,ytd-browse[page-subtype="home"] ytd-reel-shelf-renderer,ytd-watch-next-secondary-results-renderer,ytd-reel-shelf-renderer,ytm-rich-grid-renderer,ytm-reel-shelf-renderer{display:none!important}ytd-guide-entry-renderer a[href^="/shorts"],a[href^="/shorts"]{display:none!important}';
@@ -129,6 +133,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
       new MutationObserver(apply).observe(document.documentElement,{childList:true,subtree:true});
     })();
     """
+    }
 
     private static func playbackScript(rate: Double) -> String {
         """
