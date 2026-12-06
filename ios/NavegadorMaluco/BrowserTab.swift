@@ -11,11 +11,13 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     @Published var isLoading = false
     @Published var canGoBack = false
     @Published var canGoForward = false
+    var groupID: UUID
+    var isPrivate: Bool
     var onPageUpdate: ((String, String) -> Void)?
     var onOpenNewTab: ((WKWebViewConfiguration, URL?, URL?, Bool) -> WKWebView?)?
     var onClosePopup: (() -> Void)?
 
-    init(focusEnabled: Bool, playbackRate: Double, configuration suppliedConfiguration: WKWebViewConfiguration? = nil) {
+    init(focusEnabled: Bool, playbackRate: Double, configuration suppliedConfiguration: WKWebViewConfiguration? = nil, websiteDataStore: WKWebsiteDataStore? = nil, isPrivate: Bool = false, groupID: UUID) {\n        self.isPrivate = isPrivate\n        self.groupID = groupID
         let configuration: WKWebViewConfiguration
         if let suppliedConfiguration {
             configuration = suppliedConfiguration
@@ -25,7 +27,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
             controller.addUserScript(WKUserScript(source: Self.playbackScript(rate: playbackRate), injectionTime: .atDocumentStart, forMainFrameOnly: false))
             configuration = WKWebViewConfiguration()
             configuration.userContentController = controller
-            configuration.websiteDataStore = .default()
+            configuration.websiteDataStore = websiteDataStore ?? .default()
         }
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
