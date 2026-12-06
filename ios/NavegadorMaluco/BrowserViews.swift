@@ -114,7 +114,7 @@ struct BrowserHomeView: View {
                 }
                 Button { showGroups = true } label: {
                     Image(systemName: "chevron.down").font(.caption.weight(.bold))
-                        .frame(width: 40, height: 40).contentShape(Rectangle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Selecionar grupo de abas")
             }
