@@ -19,6 +19,17 @@ struct BrowserHomeView: View {
                     store.navigate(store.addressText)
                     addressFocused = false
                 } label: { Image(systemName: "arrow.right.circle.fill").font(.title3) }
+                Button { showBookmarks = true } label: { Image(systemName: "books.vertical") }
+                Menu {
+                    Picker("Velocidade do vídeo", selection: Binding(
+                        get: { store.playbackRate },
+                        set: { store.setPlaybackRate($0) }
+                    )) {
+                        ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5], id: \.self) { rate in
+                            Text(String(format: "%.2g×", rate)).tag(rate)
+                        }
+                    }
+                } label: { Image(systemName: "speedometer") }
             }
             .padding(.horizontal, 14).padding(.vertical, 11)
             .background(Color(.secondarySystemBackground))
