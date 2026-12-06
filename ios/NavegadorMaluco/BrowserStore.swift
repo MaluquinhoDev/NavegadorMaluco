@@ -143,6 +143,17 @@ final class BrowserStore: ObservableObject {
         return tab
     }
 
+    func createPrivateTab() {
+        if let current = selectedGroup, current.isPrivate {
+            _ = createTab(isPrivate: true, groupID: current.id)
+        } else if let privateGroup = tabGroups.first(where: { $0.isPrivate }) {
+            selectGroup(privateGroup.id)
+            _ = createTab(isPrivate: true, groupID: privateGroup.id)
+        } else {
+            createGroup(name: "Privado", isPrivate: true)
+        }
+    }
+
     func createGroup(name: String, isPrivate: Bool = false) {
         let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
