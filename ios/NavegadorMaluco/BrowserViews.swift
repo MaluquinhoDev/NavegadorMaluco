@@ -350,6 +350,7 @@ struct GroupManagerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showNewGroup = false
     @State private var groupName = ""
+    @State private var confirmClearData = false
 
     var body: some View {
         NavigationStack {
@@ -390,6 +391,9 @@ struct GroupManagerView: View {
                     .disabled(store.closedTabs.isEmpty)
                     Text("As abas privadas não são restauradas após encerrar a sessão e não entram no histórico.")
                         .font(.footnote).foregroundStyle(.secondary)
+                    Button(role: .destructive) { confirmClearData = true } label: {
+                        Label("Limpar dados de navegação", systemImage: "trash")
+                    }
                 }
             }
             .navigationTitle("Janelas e grupos")
@@ -398,6 +402,14 @@ struct GroupManagerView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showNewGroup = true } label: { Image(systemName: "plus") }
                 }
+            }
+            .confirmationDialog("Limpar dados de navegação?", isPresented: $confirmClearData, titleVisibility: .visible) {
+                Button("Apagar histórico, cookies e dados dos sites", role: .destructive) {
+                    store.clearBrowsingData()
+                }
+                Button("Cancelar", role: .cancel) {}
+            } message: {
+                Text("Isso também remove cache, armazenamento local dos sites e a lista de abas fechadas recentemente. As abas abertas permanecem na tela.")
             }
             .alert("Criar janela ou grupo", isPresented: $showNewGroup) {
                 TextField("Nome", text: $groupName)
