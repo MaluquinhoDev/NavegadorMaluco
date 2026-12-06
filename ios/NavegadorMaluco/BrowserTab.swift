@@ -47,9 +47,6 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     func setDesktopSite(_ enabled: Bool) {
         isDesktopSite = enabled
-        webView.customUserAgent = enabled
-            ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
-            : nil
         webView.reload()
     }
 
@@ -61,6 +58,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         let configuration = WKFindConfiguration()
         configuration.caseSensitive = false
         configuration.backwards = false
+        configuration.wraps = true
         webView.find(text, configuration: configuration) { result in
             completion(result.matchFound)
         }
@@ -150,10 +148,15 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     func webViewDidClose(_ webView: WKWebView) {
         onClosePopup?()
     }
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         if let scheme = navigationAction.request.url?.scheme?.lowercased(), ["javascript", "file"].contains(scheme) {
-            decisionHandler(.cancel)
-        } else { decisionHandler(.allow) }
+            decisionHandler(.cancel, preferences)
+        } else {
+            preferences.preferredContentMode = isDesktopSite ? .desktop : .mobile
+            decisionHandler(.allow, preferences)
+        }
     }
     private func refreshNavigationState() {
         canGoBack = webView.canGoBack; canGoForward = webView.canGoForward
