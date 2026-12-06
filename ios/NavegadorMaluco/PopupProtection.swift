@@ -68,11 +68,21 @@ enum PopupProtection {
         guard let destinationHost = host(for: destination) else { return false }
 
         if isAdvertising(destinationHost) { return true }
-        if !hasUserGesture && mode == .automatic { return true }
 
-        if mode == .strict,
-           !sameSite(host(for: source), destinationHost),
-           !isTrusted(destinationHost) {
+        let sourceHost = host(for: source)
+        let sameSiteDestination = sameSite(sourceHost, destinationHost)
+        let trustedDestination = isTrusted(destinationHost)
+
+        // WKNavigationAction não fornece um indicador completo de gesto para
+        // window.open executado por JavaScript. No modo automático, tratamos
+        // destinos externos sem gesto como suspeitos, sem quebrar pop-ups locais
+        // nem fluxos conhecidos de autenticação e pagamento.
+        if mode == .automatic && !hasUserGesture &&
+            !sameSiteDestination && !trustedDestination {
+            return true
+        }
+
+        if mode == .strict && !sameSiteDestination && !trustedDestination {
             return true
         }
         return false
