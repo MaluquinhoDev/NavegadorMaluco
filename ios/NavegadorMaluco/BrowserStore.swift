@@ -71,7 +71,7 @@ final class BrowserStore: ObservableObject {
     init() {
         bookmarks = Self.decode([BrowserBookmark].self, key: "nm.ios.bookmarks") ?? []
         history = Self.decode([BrowserHistoryItem].self, key: "nm.ios.history") ?? []
-        tabGroups = Self.decode([BrowserTabGroup].self, key: "nm.ios.tabGroups") ?? []
+        tabGroups = (Self.decode([BrowserTabGroup].self, key: "nm.ios.tabGroups") ?? []).filter { !$0.isPrivate }
         closedTabs = Self.decode([ClosedBrowserTab].self, key: "nm.ios.closedTabs") ?? []
         focusEnabled = UserDefaults.standard.bool(forKey: "nm.ios.youtubeFocus")
         playbackRate = UserDefaults.standard.double(forKey: "nm.ios.playbackRate")
@@ -79,7 +79,7 @@ final class BrowserStore: ObservableObject {
 
         if tabGroups.isEmpty {
             tabGroups = [BrowserTabGroup(id: UUID(), name: "Principal", isPrivate: false)]
-            persist(tabGroups, key: "nm.ios.tabGroups")
+            persistGroups()
         }
         selectedGroupID = tabGroups.first(where: { !$0.isPrivate })?.id ?? tabGroups.first?.id
 
@@ -148,7 +148,7 @@ final class BrowserStore: ObservableObject {
         guard !cleaned.isEmpty else { return }
         let group = BrowserTabGroup(id: UUID(), name: cleaned, isPrivate: isPrivate)
         tabGroups.append(group)
-        persist(tabGroups, key: "nm.ios.tabGroups")
+        persistGroups()
         selectedGroupID = group.id
         _ = createTab(isPrivate: isPrivate, groupID: group.id)
     }
@@ -167,16 +167,21 @@ final class BrowserStore: ObservableObject {
         let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty, let index = tabGroups.firstIndex(where: { $0.id == id }) else { return }
         tabGroups[index].name = cleaned
-        persist(tabGroups, key: "nm.ios.tabGroups")
+        persistGroups()
     }
 
     func removeGroup(_ id: UUID) {
-        guard tabGroups.count > 1, let group = tabGroups.first(where: { $0.id == id }) else { return }
-        tabs.filter { $0.groupID == id }.forEach { closeTab($0.id, remember: false) }
+        guard tabGroups.contains(where: { $0.id == id }), tabGroups.count > 1 else { return }
+        let fallback = tabGroups.first(where: { $0.id != id })!
+        tabs.removeAll { $0.groupID == id }
         tabGroups.removeAll { $0.id == id }
-        if selectedGroupID == id { selectGroup(tabGroups.first!.id) }
-        if group.isPrivate { /* Private browsing data remains in memory only until the app session ends. */ }
-        persist(tabGroups, key: "nm.ios.tabGroups")
+        if selectedGroupID == id { selectedGroupID = fallback.id }
+        if tabs.isEmpty || !tabs.contains(where: { $0.groupID == selectedGroupID }) {
+            _ = createTab(isPrivate: fallback.isPrivate, groupID: fallback.id)
+        } else if let next = tabs.last(where: { $0.groupID == selectedGroupID }) {
+            selectTab(next.id)
+        }
+        persistGroups()
         persistSession()
     }
 
@@ -250,9 +255,10 @@ final class BrowserStore: ObservableObject {
 
     func moveTab(_ id: UUID, to groupID: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }),
-              let group = tabGroups.first(where: { $0.id == groupID }) else { return }
+              let group = tabGroups.first(where: { $0.id == groupID }),
+              tabs[index].isPrivate == group.isPrivate else { return }
         tabs[index].groupID = groupID
-        tabs[index].isPrivate = group.isPrivate
+        tabs = tabs
         if selectedTabID == id { selectedGroupID = groupID }
         persistSession()
     }
@@ -262,7 +268,7 @@ final class BrowserStore: ObservableObject {
         closedTabs.removeFirst()
         if !tabGroups.contains(where: { $0.id == closed.groupID }) {
             tabGroups.append(BrowserTabGroup(id: closed.groupID, name: "Restauradas", isPrivate: false))
-            persist(tabGroups, key: "nm.ios.tabGroups")
+            persistGroups()
         }
         persist(closedTabs, key: "nm.ios.closedTabs")
         _ = createTab(url: URL(string: closed.url), groupID: closed.groupID)
@@ -340,6 +346,10 @@ final class BrowserStore: ObservableObject {
                 else { self?.readerError = error ?? "Não foi possível abrir o modo leitura." }
             }
         }
+    }
+
+    private func persistGroups() {
+        persist(tabGroups.filter { !$0.isPrivate }, key: "nm.ios.tabGroups")
     }
 
     private func persistSession() {
