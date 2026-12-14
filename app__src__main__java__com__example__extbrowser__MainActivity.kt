@@ -5838,7 +5838,7 @@ class MainActivity : ComponentActivity() {
                 val currentUrl = webView.url
                 val host = websiteHost(currentUrl)
                 if ((host != "instagram.com" && host?.endsWith(".instagram.com") != true) ||
-                    siteDisplayMode(currentUrl) != "hybrid") {
+                    siteDisplayMode(currentUrl) != "balanced") {
                     Toast.makeText(this@MainActivity, "Disponível no Instagram híbrido",
                         Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
@@ -5997,7 +5997,7 @@ class MainActivity : ComponentActivity() {
                 val currentUrl = webView.url
                 val host = websiteHost(currentUrl)
                 if ((host != "instagram.com" && host?.endsWith(".instagram.com") != true) ||
-                    siteDisplayMode(currentUrl) != "hybrid" ||
+                    siteDisplayMode(currentUrl) != "balanced" ||
                     Attention.checkNavigation(currentUrl ?: "") != null) {
                     Toast.makeText(this@MainActivity, "Controle de som indisponível neste momento",
                         Toast.LENGTH_SHORT).show()
