@@ -5839,7 +5839,7 @@ class MainActivity : ComponentActivity() {
                 val host = websiteHost(currentUrl)
                 if ((host != "instagram.com" && host?.endsWith(".instagram.com") != true) ||
                     siteDisplayMode(currentUrl) != "balanced") {
-                    Toast.makeText(this@MainActivity, "Disponível no Instagram híbrido",
+                    Toast.makeText(this@MainActivity, "Disponível no Instagram em modo Equilibrado",
                         Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
@@ -5916,7 +5916,7 @@ class MainActivity : ComponentActivity() {
                 val host = websiteHost(webView.url)
                 if ((host != "instagram.com" && host?.endsWith(".instagram.com") != true) ||
                     siteDisplayMode(webView.url) != "balanced") {
-                    Toast.makeText(this@MainActivity, "Abra o Instagram híbrido", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "Abra o Instagram em modo Equilibrado", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
                 webView.evaluateJavascript("""(function(){
