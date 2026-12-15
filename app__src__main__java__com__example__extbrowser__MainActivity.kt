@@ -100,8 +100,15 @@ class MainActivity : ComponentActivity() {
         val parentTabId: String? = null, val pendingNavigationUrl: String? = null,
         val pendingNavigationReason: String? = null, val pendingNavigationMethod: String = "GET")
     private val parkedTabs = mutableListOf<ParkedTab>()
-    // Protege a navegação explícita contra callbacks atrasados da página anterior.
+    // Protege a navegação explícita contra callbacks atrasados e novas navegações inesperadas.
     private val explicitAddressTargets = WeakHashMap<WebView, Pair<String, String>>()
+    private val explicitAddressRecoveryAttempts = WeakHashMap<WebView, Int>()
+    private fun isAllowedExplicitAddressNavigation(expectedUrl: String?, candidateUrl: String?): Boolean {
+        val expectedHost = websiteHost(expectedUrl) ?: return false
+        val candidateHost = websiteHost(candidateUrl) ?: return false
+        return candidateHost == expectedHost || candidateHost.endsWith(".$expectedHost") ||
+            expectedHost.endsWith(".$candidateHost")
+    }
     // Diagnóstico local da barra: registra apenas categoria e host, nunca a URL completa.
     private val addressDiagnosticEvents = ArrayDeque<String>()
     private var addressDiagnosticStartedAt = SystemClock.elapsedRealtime()
@@ -1641,10 +1648,39 @@ class MainActivity : ComponentActivity() {
                 recordAddressDiagnostic("onPageStarted", url, v)
                 if (inspectPopupNavigation(v, url)) return
                 val expectedAddress = explicitAddressTargets[v]
-                if (expectedAddress != null && expectedAddress.first.isNotBlank() &&
-                    expectedAddress.first != expectedAddress.second && url == expectedAddress.first) {
-                    // Callback da página anterior: não pode sobrescrever o destino recém-digitado.
-                    return
+                if (expectedAddress != null) {
+                    if (expectedAddress.first.isNotBlank() && url == expectedAddress.first) {
+                        // Callback atrasado da página anterior: não pode sobrescrever o destino digitado.
+                        recordAddressDiagnostic("Callback antigo ignorado durante navegação explícita", url, v)
+                        return
+                    }
+                    if (!isAllowedExplicitAddressNavigation(expectedAddress.second, url)) {
+                        val attempts = explicitAddressRecoveryAttempts[v] ?: 0
+                        recordAddressDiagnostic(
+                            "Navegação principal fora do destino detectada · tentativa=${attempts + 1}",
+                            url, v
+                        )
+                        if (attempts < 2) {
+                            explicitAddressRecoveryAttempts[v] = attempts + 1
+                            v.stopLoading()
+                            v.post {
+                                if (explicitAddressTargets[v] == expectedAddress) {
+                                    recordAddressDiagnostic(
+                                        "Restauração do endereço digitado após navegação inesperada",
+                                        expectedAddress.second, v
+                                    )
+                                    v.loadUrl(expectedAddress.second)
+                                }
+                            }
+                        } else {
+                            v.stopLoading()
+                            recordAddressDiagnostic(
+                                "Navegação externa interrompida após limite de recuperação",
+                                url, v
+                            )
+                        }
+                        return
+                    }
                 }
                 applyTurboNetworkPolicy(v, url)
                 if (url.startsWith("http://") || url.startsWith("https://"))
@@ -1972,11 +2008,9 @@ class MainActivity : ComponentActivity() {
                         target.toString(), v
                     )
                     val explicitTarget = explicitAddressTargets[v]?.second
-                    val expectedHost = websiteHost(explicitTarget)
-                    val requestedHost = target.host?.lowercase(java.util.Locale.ROOT)
-                    val sameSiteHost = expectedHost != null && requestedHost != null &&
-                        (requestedHost == expectedHost || requestedHost.endsWith(".$expectedHost") ||
-                            expectedHost.endsWith(".$requestedHost"))
+                    val sameSiteHost = isAllowedExplicitAddressNavigation(
+                        explicitTarget, target.toString()
+                    )
                     if (explicitTarget != null && !request.hasGesture() && !sameSiteHost) {
                         recordAddressDiagnostic(
                             "Navegação automática externa bloqueada · destino explícito preservado",
@@ -1986,6 +2020,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (explicitTarget != null && request.hasGesture()) {
                         explicitAddressTargets.remove(v)
+                        explicitAddressRecoveryAttempts.remove(v)
                         recordAddressDiagnostic("Proteção encerrada por navegação do usuário", target.toString(), v)
                     }
                     val (before, after) = applyLoginCookiePolicy(v, target.toString())
@@ -2165,6 +2200,7 @@ class MainActivity : ComponentActivity() {
                     // carrega o endereço autoritativo da aba na WebView recém-criada.
                     deleteTabNavigation(replacement.id)
                     explicitAddressTargets.remove(v)
+                    explicitAddressRecoveryAttempts.remove(v)
                     recordAddressDiagnostic("WebView recriada sem restaurar snapshot", address)
                     if (index == activeIndex) showActive() else persistTabs()
                 }
@@ -7528,6 +7564,7 @@ class MainActivity : ComponentActivity() {
         // Registra o destino antes de interromper o carregamento anterior: callbacks
         // já enfileirados da Wikipedia/outra página não podem restaurar a URL antiga.
         explicitAddressTargets[targetView] = previousUrl to url
+        explicitAddressRecoveryAttempts[targetView] = 0
         targetView.stopLoading()
         targetTab.pendingNavigationUrl = null
         targetTab.pendingNavigationReason = null
