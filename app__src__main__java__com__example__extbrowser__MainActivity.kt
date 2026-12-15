@@ -1939,6 +1939,12 @@ class MainActivity : ComponentActivity() {
             override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
                 val target = request.url
                 if (request.isForMainFrame) {
+                    // Distingue navegação iniciada pela página, redirecionamento HTTP e gesto do usuário.
+                    // A API não chama este callback para loadUrl() iniciado pelo próprio aplicativo.
+                    recordAddressDiagnostic(
+                        "Solicitação de página · redirect=${request.isRedirect} · gesto=${request.hasGesture()} · método=${request.method}",
+                        target.toString()
+                    )
                     val (before, after) = applyLoginCookiePolicy(v, target.toString())
                     if (before != after)
                         recordGoogleLoginAudit("Política antes da navegação: $before → $after", target.toString(), v)
@@ -2450,6 +2456,7 @@ class MainActivity : ComponentActivity() {
                     val fallback = intent.getStringExtra("browser_fallback_url")
                     val fallbackUri = fallback?.let { Uri.parse(it) }
                     if (fallbackUri?.scheme == "https" || fallbackUri?.scheme == "http") {
+                        recordAddressDiagnostic("loadUrl interno · fallback de intent", fallback)
                         webView.loadUrl(fallback!!)
                     } else {
                         Toast.makeText(this, "Aplicativo necessário não instalado", Toast.LENGTH_SHORT).show()
@@ -2506,6 +2513,10 @@ class MainActivity : ComponentActivity() {
             applyLoginCookiePolicy(newView, targetUrl)
             recordGoogleLoginAppNavigation(newView, targetUrl,
                 if (retryUrl != null) "retomada de navegação pendente" else "reativação de aba")
+            recordAddressDiagnostic(
+                if (retryUrl != null) "loadUrl interno · retomada pendente" else "loadUrl interno · reativação de aba",
+                targetUrl
+            )
             newView.loadUrl(targetUrl)
         }
         urlBar.setText(activeTab.pendingNavigationUrl ?: attentionBlockedSources[newView] ?: newView.url ?: activeTab.url)
