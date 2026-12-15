@@ -103,6 +103,43 @@ class MainActivity : ComponentActivity() {
     // Protege a navegação explícita contra callbacks atrasados e novas navegações inesperadas.
     private val explicitAddressTargets = WeakHashMap<WebView, Pair<String, String>>()
     private val explicitAddressRecoveryAttempts = WeakHashMap<WebView, Int>()
+    private val explicitAddressNavigationGeneration = WeakHashMap<WebView, Long>()
+
+    private fun recoverExplicitAddressNavigation(
+        view: WebView,
+        expected: Pair<String, String>,
+        reason: String
+    ) {
+        val attempts = explicitAddressRecoveryAttempts[view] ?: 0
+        if (attempts >= 2) {
+            view.stopLoading()
+            recordAddressDiagnostic("Navegação obsoleta interrompida · limite de recuperação · $reason",
+                expected.second, view)
+            return
+        }
+        explicitAddressRecoveryAttempts[view] = attempts + 1
+        val generation = explicitAddressNavigationGeneration[view] ?: return
+        recordAddressDiagnostic("Carga anterior interrompida · recuperação=${attempts + 1} · $reason",
+            expected.second, view)
+        view.stopLoading()
+        view.post {
+            if (explicitAddressTargets[view] != expected ||
+                explicitAddressNavigationGeneration[view] != generation) return@post
+            recordAddressDiagnostic("Destino digitado restaurado após callback/carga obsoleta",
+                expected.second, view)
+            view.loadUrl(expected.second)
+        }
+    }
+
+    private fun siteDisplayPreferenceHost(url: String?): String? {
+        val host = websiteHost(url) ?: return null
+        return when {
+            host.startsWith("www.") -> host.removePrefix("www.")
+            host.startsWith("m.") -> host.removePrefix("m.")
+            else -> host
+        }
+    }
+
     private fun isAllowedExplicitAddressNavigation(expectedUrl: String?, candidateUrl: String?): Boolean {
         val expectedHost = websiteHost(expectedUrl) ?: return false
         val candidateHost = websiteHost(candidateUrl) ?: return false
@@ -539,9 +576,14 @@ class MainActivity : ComponentActivity() {
 
     private fun siteDisplayMode(url: String?): String {
         val host = websiteHost(url) ?: return "mobile"
-        val stored = getSharedPreferences("site_display_modes", MODE_PRIVATE)
-            .getString(host, "mobile") ?: "mobile"
-        // Migra automaticamente a preferência híbrida antiga para Equilibrado.
+        val preferenceHost = siteDisplayPreferenceHost(url) ?: host
+        val prefs = getSharedPreferences("site_display_modes", MODE_PRIVATE)
+        // www e m compartilham a preferência do domínio principal; preserva configurações antigas.
+        val stored = prefs.getString(preferenceHost, null)
+            ?: prefs.getString(host, "mobile") ?: "mobile"
+        if (preferenceHost != host && !prefs.contains(preferenceHost) && prefs.contains(host)) {
+            prefs.edit().putString(preferenceHost, stored).apply()
+        }
         return if (stored == "hybrid") "balanced" else stored
     }
 
@@ -667,8 +709,9 @@ class MainActivity : ComponentActivity() {
                 dialog.dismiss()
                 val chosen = modes[index]
                 if (chosen != siteDisplayMode(currentUrl)) {
+                    val preferenceHost = siteDisplayPreferenceHost(currentUrl) ?: host
                     getSharedPreferences("site_display_modes", MODE_PRIVATE).edit()
-                        .putString(host, chosen).apply()
+                        .putString(preferenceHost, chosen).apply()
                     configureSiteDisplay(webView, currentUrl)
                     webView.reload()
                     updateInstagramOverlay()
@@ -1650,35 +1693,13 @@ class MainActivity : ComponentActivity() {
                 val expectedAddress = explicitAddressTargets[v]
                 if (expectedAddress != null) {
                     if (expectedAddress.first.isNotBlank() && url == expectedAddress.first) {
-                        // Callback atrasado da página anterior: não pode sobrescrever o destino digitado.
-                        recordAddressDiagnostic("Callback antigo ignorado durante navegação explícita", url, v)
+                        // Não basta ignorar a notificação: a carga antiga ainda pode assumir
+                        // o WebView depois do novo loadUrl(). Interrompe-a e restaura o alvo.
+                        recoverExplicitAddressNavigation(v, expectedAddress, "callback da URL anterior")
                         return
                     }
                     if (!isAllowedExplicitAddressNavigation(expectedAddress.second, url)) {
-                        val attempts = explicitAddressRecoveryAttempts[v] ?: 0
-                        recordAddressDiagnostic(
-                            "Navegação principal fora do destino detectada · tentativa=${attempts + 1}",
-                            url, v
-                        )
-                        if (attempts < 2) {
-                            explicitAddressRecoveryAttempts[v] = attempts + 1
-                            v.stopLoading()
-                            v.post {
-                                if (explicitAddressTargets[v] == expectedAddress) {
-                                    recordAddressDiagnostic(
-                                        "Restauração do endereço digitado após navegação inesperada",
-                                        expectedAddress.second, v
-                                    )
-                                    v.loadUrl(expectedAddress.second)
-                                }
-                            }
-                        } else {
-                            v.stopLoading()
-                            recordAddressDiagnostic(
-                                "Navegação externa interrompida após limite de recuperação",
-                                url, v
-                            )
-                        }
+                        recoverExplicitAddressNavigation(v, expectedAddress, "documento fora do destino")
                         return
                     }
                 }
@@ -1726,7 +1747,8 @@ class MainActivity : ComponentActivity() {
                 val expectedAddress = explicitAddressTargets[v]
                 if (expectedAddress != null && expectedAddress.first.isNotBlank() &&
                     expectedAddress.first != expectedAddress.second && url == expectedAddress.first) {
-                    // A conclusão antiga também não representa o destino solicitado.
+                    // Não atualiza o estado da aba com uma conclusão da navegação substituída.
+                    recordAddressDiagnostic("Conclusão obsoleta ignorada", url, v)
                     return
                 }
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
@@ -1976,8 +1998,13 @@ class MainActivity : ComponentActivity() {
                 if (attentionBlockedSources[v] == null && !isNonReplayableRequest) t.title = v.title ?: url
                 t.url = shownUrl
                 val expectedAddressAtFinish = explicitAddressTargets[v]
-                if (expectedAddressAtFinish != null && v.url == url) {
-                    recordAddressDiagnostic("Destino explícito concluído · proteção mantida", url, v)
+                if (expectedAddressAtFinish != null &&
+                    isAllowedExplicitAddressNavigation(expectedAddressAtFinish.second, url) &&
+                    v.url == url) {
+                    explicitAddressTargets.remove(v)
+                    explicitAddressRecoveryAttempts.remove(v)
+                    explicitAddressNavigationGeneration.remove(v)
+                    recordAddressDiagnostic("Destino explícito concluído · controle liberado", url, v)
                 }
                 if (v === webView) { updateFavorite(); persistTabs() }
                 else if (pendingCleared) persistTabs()
@@ -2007,21 +2034,35 @@ class MainActivity : ComponentActivity() {
                         "Solicitação de página · redirect=${request.isRedirect} · gesto=${request.hasGesture()} · método=${request.method}",
                         target.toString(), v
                     )
-                    val explicitTarget = explicitAddressTargets[v]?.second
+                    val explicitNavigation = explicitAddressTargets[v]
+                    val explicitTarget = explicitNavigation?.second
                     val sameSiteHost = isAllowedExplicitAddressNavigation(
                         explicitTarget, target.toString()
                     )
-                    if (explicitTarget != null && !request.hasGesture() && !sameSiteHost) {
+                    val previousHost = websiteHost(explicitNavigation?.first)
+                    val candidateHost = websiteHost(target.toString())
+                    // Bloqueia apenas a página anterior reaparecendo sem gesto. Outros
+                    // destinos externos podem ser redirecionamentos legítimos (OAuth etc.).
+                    val isPreviousPageReturning = explicitNavigation != null &&
+                        !request.hasGesture() && !sameSiteHost &&
+                        previousHost != null && previousHost == candidateHost
+                    if (isPreviousPageReturning) {
                         recordAddressDiagnostic(
-                            "Navegação automática externa bloqueada · destino explícito preservado",
+                            "Navegação da página anterior bloqueada · destino explícito preservado",
                             target.toString(), v
                         )
                         return true
                     }
-                    if (explicitTarget != null && request.hasGesture()) {
+                    if (explicitNavigation != null &&
+                        (request.hasGesture() || (!sameSiteHost && !isPreviousPageReturning))) {
                         explicitAddressTargets.remove(v)
                         explicitAddressRecoveryAttempts.remove(v)
-                        recordAddressDiagnostic("Proteção encerrada por navegação do usuário", target.toString(), v)
+                        explicitAddressNavigationGeneration.remove(v)
+                        recordAddressDiagnostic(
+                            if (request.hasGesture()) "Proteção encerrada por navegação do usuário"
+                            else "Redirecionamento externo legítimo aceito",
+                            target.toString(), v
+                        )
                     }
                     val (before, after) = applyLoginCookiePolicy(v, target.toString())
                     if (before != after)
@@ -2036,8 +2077,9 @@ class MainActivity : ComponentActivity() {
                         target.toString(), v)
                     recordGoogleLoginTransition(v, target.toString(),
                         if (redirect) "redirecionamento HTTP" else "navegação solicitada")
-                    // Aplica a preferência do domínio de destino antes da requisição principal.
-                    configureSiteDisplay(v, target.toString())
+                    // Mantém a identidade do navegador estável durante a cadeia de redirects
+                    // iniciada pela barra (ex.: youtube.com -> www -> m).
+                    if (explicitNavigation == null) configureSiteDisplay(v, target.toString())
                 }
                 if (target.scheme == "extbrowser") {
                     if (v === webView) handleBreakAction(target)
@@ -7563,6 +7605,8 @@ class MainActivity : ComponentActivity() {
 
         // Registra o destino antes de interromper o carregamento anterior: callbacks
         // já enfileirados da Wikipedia/outra página não podem restaurar a URL antiga.
+        explicitAddressNavigationGeneration[targetView] =
+            (explicitAddressNavigationGeneration[targetView] ?: 0L) + 1L
         explicitAddressTargets[targetView] = previousUrl to url
         explicitAddressRecoveryAttempts[targetView] = 0
         targetView.stopLoading()
@@ -7578,7 +7622,10 @@ class MainActivity : ComponentActivity() {
         configureSiteDisplay(targetView, url)
         applyLoginCookiePolicy(targetView, url)
         recordGoogleLoginAppNavigation(targetView, url, "barra de endereços ou comando")
-        recordAddressDiagnostic("loadUrl explícito enviado ao WebView", url, targetView)
+        recordAddressDiagnostic(
+            "loadUrl explícito enviado · geração=${explicitAddressNavigationGeneration[targetView]}",
+            url, targetView
+        )
         targetView.loadUrl(url)
         updateInstagramOverlay()
         urlBar.clearFocus()
