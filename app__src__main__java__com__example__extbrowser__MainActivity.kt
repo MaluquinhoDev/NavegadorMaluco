@@ -102,6 +102,63 @@ class MainActivity : ComponentActivity() {
     private val parkedTabs = mutableListOf<ParkedTab>()
     // Protege a navegação explícita contra callbacks atrasados da página anterior.
     private val explicitAddressTargets = WeakHashMap<WebView, Pair<String, String>>()
+    // Diagnóstico local da barra: registra apenas categoria e host, nunca a URL completa.
+    private val addressDiagnosticEvents = ArrayDeque<String>()
+    private var addressDiagnosticStartedAt = SystemClock.elapsedRealtime()
+    private fun addressDiagnosticHost(raw: String?): String =
+        runCatching { Uri.parse(raw).host?.lowercase(java.util.Locale.ROOT) }
+            .getOrNull()?.take(120) ?: "(sem host)"
+    private fun recordAddressDiagnostic(stage: String, raw: String? = null) {
+        val resolved = raw?.let { resolveAddress(it) }
+        val host = addressDiagnosticHost(resolved ?: raw)
+        val entry = "+${(SystemClock.elapsedRealtime() - addressDiagnosticStartedAt).coerceAtLeast(0)}ms · $stage · $host"
+        synchronized(addressDiagnosticEvents) {
+            if (addressDiagnosticEvents.size >= 100) addressDiagnosticEvents.removeFirst()
+            addressDiagnosticEvents.addLast(entry)
+        }
+        android.util.Log.i("AddressDiag", entry)
+    }
+    private fun addressDiagnosticReport(): String {
+        val current = webView.url
+        val typed = urlBar.text?.toString().orEmpty()
+        val engine = WebView.getCurrentWebViewPackage()
+        val activeTab = tabs.getOrNull(activeIndex)
+        val events = synchronized(addressDiagnosticEvents) { addressDiagnosticEvents.toList() }
+        return buildString {
+            appendLine("Navegador Maluco · diagnóstico da barra de endereços")
+            appendLine("Android: ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
+            appendLine("WebView: ${engine?.packageName ?: "indisponível"} · ${engine?.versionName ?: "versão desconhecida"}")
+            appendLine("Aba ativa: ${activeIndex + 1}/${tabs.size} · ID ${activeTab?.id?.take(8) ?: "indisponível"}")
+            appendLine("Host exibido na barra: ${addressDiagnosticHost(typed)}")
+            appendLine("Host real do WebView: ${addressDiagnosticHost(current)}")
+            appendLine("Host salvo na aba: ${addressDiagnosticHost(activeTab?.url)}")
+            appendLine("Carregando: ${webView.progress in 1..99} · progresso ${webView.progress}%")
+            appendLine("Voltar: ${webView.canGoBack()} · Avançar: ${webView.canGoForward()}")
+            appendLine("JavaScript: ${webView.settings.javaScriptEnabled} · DOM Storage: ${webView.settings.domStorageEnabled}")
+            appendLine("Eventos registrados: ${events.size}")
+            if (events.isEmpty()) appendLine("- Nenhum evento registrado nesta sessão")
+            else events.forEach { appendLine("- $it") }
+            appendLine("Privacidade: sem URLs completas, caminhos, consultas, fragmentos, cookies, tokens ou conteúdo de páginas.")
+        }
+    }
+    private fun showAddressBarDiagnostics() {
+        val report = addressDiagnosticReport()
+        AlertDialog.Builder(this)
+            .setTitle("Diagnóstico · barra de endereços")
+            .setMessage(report)
+            .setPositiveButton("Copiar relatório") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Diagnóstico da barra", addressDiagnosticReport()))
+                Toast.makeText(this, "Relatório técnico copiado", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Limpar eventos") { _, _ ->
+                synchronized(addressDiagnosticEvents) { addressDiagnosticEvents.clear() }
+                addressDiagnosticStartedAt = SystemClock.elapsedRealtime()
+                recordAddressDiagnostic("Monitor reiniciado", webView.url)
+                Toast.makeText(this, "Eventos de diagnóstico limpos", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Fechar", null).show()
+    }
     private val pinnedTabIds = mutableSetOf<String>()
     private var translationManager: TranslationManager? = null
     private var translationRequestView: WebView? = null
@@ -1179,6 +1236,7 @@ class MainActivity : ComponentActivity() {
                     event.action == android.view.KeyEvent.ACTION_UP
                 if (id == EditorInfo.IME_ACTION_GO || id == EditorInfo.IME_ACTION_DONE ||
                     id == EditorInfo.IME_ACTION_SEARCH || enterKey) {
+                    recordAddressDiagnostic("Tecla de navegação recebida · ação=$id · enter=$enterKey", field.text?.toString())
                     navigate(field.text?.toString().orEmpty())
                     true
                 } else false
@@ -1552,7 +1610,24 @@ class MainActivity : ComponentActivity() {
         view.settings.javaScriptCanOpenWindowsAutomatically = false
         WebView.setWebContentsDebuggingEnabled((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
         view.webViewClient = object : WebViewClient() {
+            override fun onReceivedError(
+                view: WebView, request: WebResourceRequest, error: WebResourceError
+            ) {
+                if (request.isForMainFrame) {
+                    recordAddressDiagnostic("Erro de rede · código=${error.errorCode}", request.url.toString())
+                }
+                super.onReceivedError(view, request, error)
+            }
+            override fun onReceivedHttpError(
+                view: WebView, request: WebResourceRequest, response: WebResourceResponse
+            ) {
+                if (request.isForMainFrame) {
+                    recordAddressDiagnostic("Erro HTTP · status=${response.statusCode}", request.url.toString())
+                }
+                super.onReceivedHttpError(view, request, response)
+            }
             override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
+                recordAddressDiagnostic("onPageStarted", url)
                 if (inspectPopupNavigation(v, url)) return
                 val expectedAddress = explicitAddressTargets[v]
                 if (expectedAddress != null && expectedAddress.first.isNotBlank() &&
@@ -1600,6 +1675,7 @@ class MainActivity : ComponentActivity() {
                 if (v === webView) { updateFavorite(); updateInstagramOverlay() }
             }
             override fun onPageFinished(v: WebView, url: String) {
+                recordAddressDiagnostic("onPageFinished", url)
                 val expectedAddress = explicitAddressTargets[v]
                 if (expectedAddress != null && expectedAddress.first.isNotBlank() &&
                     expectedAddress.first != expectedAddress.second && url == expectedAddress.first) {
@@ -4380,6 +4456,7 @@ class MainActivity : ComponentActivity() {
     private fun showDiagnosticsMenu() {
         showActionHub("Diagnósticos e testes", "Ferramentas avançadas de investigação", listOf(
             MenuAction("Reprodução", "YouTube e Music", "Extração, PO Token e HTTP") { showYouTubeTestPanel() },
+            MenuAction("Navegação", "Barra de endereços", "Entrada, resolução, carregamento e erros") { showAddressBarDiagnostics() },
             MenuAction("Reprodução", "Mídia HTML5", "Fontes e manifestos") { showMediaDiagnosticsMenu() },
             MenuAction("Compatibilidade", "Seu Imposto", "Foco, chat e rede") { showSeuImpostoToolsMenu() },
             MenuAction("Compatibilidade", "Teclado isolado", "Executar teste HTML local") { openIsolatedKeyboardTest() },
@@ -7374,7 +7451,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun navigate(input: String) {
-        val url = resolveAddress(input) ?: return
+        recordAddressDiagnostic("Comando de navegação recebido", input)
+        val url = resolveAddress(input) ?: run {
+            recordAddressDiagnostic("Entrada vazia ou não resolvida")
+            return
+        }
+        recordAddressDiagnostic("Destino resolvido", url)
         val targetView = webView
         val targetTab = tabs.getOrNull(activeIndex) ?: return
         val previousUrl = targetView.url?.takeIf {
@@ -7397,6 +7479,7 @@ class MainActivity : ComponentActivity() {
         configureSiteDisplay(targetView, url)
         applyLoginCookiePolicy(targetView, url)
         recordGoogleLoginAppNavigation(targetView, url, "barra de endereços ou comando")
+        recordAddressDiagnostic("loadUrl enviado ao WebView", url)
         targetView.loadUrl(url)
         updateInstagramOverlay()
         urlBar.clearFocus()
