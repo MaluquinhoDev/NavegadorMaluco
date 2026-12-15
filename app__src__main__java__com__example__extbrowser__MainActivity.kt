@@ -1172,8 +1172,18 @@ class MainActivity : ComponentActivity() {
             background = uiShape(uiInputSurface(), 14, true)
             imeOptions = EditorInfo.IME_ACTION_GO
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setOnEditorActionListener { _, id, _ ->
-                if (id == EditorInfo.IME_ACTION_GO) { navigate(text.toString()); true } else false
+            setOnEditorActionListener { field, actionId, event ->
+                val enterPressed = event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER &&
+                    event.action == android.view.KeyEvent.ACTION_UP
+                val submitAction = actionId == EditorInfo.IME_ACTION_GO ||
+                    actionId == EditorInfo.IME_ACTION_DONE ||
+                    actionId == EditorInfo.IME_ACTION_SEARCH
+                if (submitAction || enterPressed) {
+                    navigate(field.text?.toString().orEmpty())
+                    true
+                } else {
+                    false
+                }
             }
         }
         tabsButton = uiAction("Abas").apply { setOnClickListener { showTabs() } }
@@ -7332,14 +7342,38 @@ class MainActivity : ComponentActivity() {
             .putInt("active", activeIndex).apply()
     }
 
-    private fun navigate(input: String) {
-        val t = input.trim()
-        if (t.isBlank()) return
-        val url = when {
-            t.startsWith("http://") || t.startsWith("https://") -> t
-            t.contains(".") && !t.contains(" ") -> "https://$t"
-            else -> "https://duckduckgo.com/?q=" + Uri.encode(t)
+    /**
+     * Resolve o texto da barra sem confundir pesquisas com endereços.
+     * Aceita domínios com caminho, consulta e fragmento (ex.: youtube.com/watch?v=...).
+     */
+    private fun resolveAddress(input: String): String? {
+        val value = input.trim()
+        if (value.isBlank()) return null
+
+        val explicitHttpUrl = value.startsWith("http://", ignoreCase = true) ||
+            value.startsWith("https://", ignoreCase = true)
+        if (explicitHttpUrl) {
+            val parsed = Uri.parse(value)
+            return value.takeIf {
+                (parsed.scheme.equals("http", true) || parsed.scheme.equals("https", true)) &&
+                    !parsed.host.isNullOrBlank()
+            } ?: ("https://duckduckgo.com/?q=" + Uri.encode(value))
         }
+
+        val candidate = if (value.startsWith("//")) "https:$value" else "https://$value"
+        val parsed = Uri.parse(candidate)
+        val host = parsed.host.orEmpty()
+        val hasWhitespace = value.any { it.isWhitespace() }
+        val looksLikeHost = !hasWhitespace && host.isNotBlank() &&
+            (host.contains('.') || host.equals("localhost", true) ||
+                host.matches(Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")))
+
+        return if (looksLikeHost) candidate
+        else "https://duckduckgo.com/?q=" + Uri.encode(value)
+    }
+
+    private fun navigate(input: String) {
+        val url = resolveAddress(input) ?: return
         configureSiteDisplay(webView, url)
         applyLoginCookiePolicy(webView, url)
         recordGoogleLoginAppNavigation(webView, url, "barra de endereços ou comando")
