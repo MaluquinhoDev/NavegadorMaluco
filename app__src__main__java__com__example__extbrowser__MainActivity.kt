@@ -1975,7 +1975,8 @@ class MainActivity : ComponentActivity() {
                     val expectedHost = websiteHost(explicitTarget)
                     val requestedHost = target.host?.lowercase(java.util.Locale.ROOT)
                     val sameSiteHost = expectedHost != null && requestedHost != null &&
-                        (requestedHost == expectedHost || requestedHost.endsWith(".$expectedHost"))
+                        (requestedHost == expectedHost || requestedHost.endsWith(".$expectedHost") ||
+                            expectedHost.endsWith(".$requestedHost"))
                     if (explicitTarget != null && !request.hasGesture() && !sameSiteHost) {
                         recordAddressDiagnostic(
                             "Navegação automática externa bloqueada · destino explícito preservado",
@@ -7517,8 +7518,8 @@ class MainActivity : ComponentActivity() {
             recordAddressDiagnostic("Entrada vazia ou não resolvida")
             return
         }
-        recordAddressDiagnostic("Destino resolvido", url, targetView)
         val targetView = webView
+        recordAddressDiagnostic("Destino resolvido", url, targetView)
         val targetTab = tabs.getOrNull(activeIndex) ?: return
         val previousUrl = targetView.url?.takeIf {
             it.startsWith("https://") || it.startsWith("http://")
