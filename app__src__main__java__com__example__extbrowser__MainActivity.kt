@@ -104,6 +104,9 @@ class MainActivity : ComponentActivity() {
     private var translationManager: TranslationManager? = null
     private var translationRequestView: WebView? = null
     private val translatedViews = WeakHashMap<WebView, Boolean>()
+    // Impede que um callback atrasado da página anterior sobrescreva o endereço
+    // que acabou de ser enviado pelo usuário na barra.
+    private val explicitAddressTargets = WeakHashMap<WebView, String>()
     private var automaticParkingInProgress = false
     private val constellations = mutableListOf("Exploração", "Estudos", "Entretenimento", "Trabalho")
 
@@ -1591,11 +1594,23 @@ class MainActivity : ComponentActivity() {
                 }
                 translatedViews.remove(v)
                 synchronized(mediaCandidateLock) { mediaCandidates.remove(v); mediaRequestOrigins.remove(v); mediaNetworkSignals.remove(v) }
-                val shownUrl = if (isNonReplayableRequest) t.url
-                    else attentionBlockedSources[v] ?: url
-                t.url = shownUrl
-                if (v === webView && !urlBar.hasFocus()) urlBar.setText(shownUrl)
-                if (v === webView) { updateFavorite(); updateInstagramOverlay() }
+                val expectedAddress = explicitAddressTargets[v]
+                // Ao submeter um endereço, o WebView ainda pode entregar um callback
+                // atrasado da página anterior (por exemplo, a HOME/Wikipedia). Não
+                // permita que esse callback restaure o endereço antigo na aba/barra.
+                val stalePreviousPage = expectedAddress != null && url == t.url &&
+                    url != expectedAddress
+                if (!stalePreviousPage) {
+                    if (expectedAddress != null &&
+                        websiteHost(url) == websiteHost(expectedAddress)) {
+                        explicitAddressTargets.remove(v)
+                    }
+                    val shownUrl = if (isNonReplayableRequest) t.url
+                        else attentionBlockedSources[v] ?: url
+                    t.url = shownUrl
+                    if (v === webView && !urlBar.hasFocus()) urlBar.setText(shownUrl)
+                    if (v === webView) { updateFavorite(); updateInstagramOverlay() }
+                }
             }
             override fun onPageFinished(v: WebView, url: String) {
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
@@ -7376,12 +7391,25 @@ class MainActivity : ComponentActivity() {
 
     private fun navigate(input: String) {
         val url = resolveAddress(input) ?: return
-        configureSiteDisplay(webView, url)
-        applyLoginCookiePolicy(webView, url)
-        recordGoogleLoginAppNavigation(webView, url, "barra de endereços ou comando")
-        webView.loadUrl(url)
+        val targetView = webView
+        val targetTab = tabs.firstOrNull { it.view === targetView } ?: return
+
+        // Registra a navegação antes de loadUrl: callbacks antigos não podem
+        // substituir o destino digitado pelo usuário pelo endereço da HOME.
+        explicitAddressTargets[targetView] = url
+        targetTab.url = url
+        targetTab.pendingNavigationUrl = null
+        targetTab.pendingNavigationReason = null
+        targetTab.pendingNavigationMethod = "GET"
+        urlBar.setText(url)
+
+        configureSiteDisplay(targetView, url)
+        applyLoginCookiePolicy(targetView, url)
+        recordGoogleLoginAppNavigation(targetView, url, "barra de endereços ou comando")
+        targetView.loadUrl(url)
         updateInstagramOverlay()
         urlBar.clearFocus()
+        persistTabs()
     }
 
     private fun htmlResponse(html: String) = WebResourceResponse("text/html", "utf-8", 200, "OK", emptyMap(), ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
