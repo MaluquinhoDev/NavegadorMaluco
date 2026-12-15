@@ -1582,9 +1582,14 @@ class MainActivity : ComponentActivity() {
                 // Uma notificação da página anterior não pode limpar o estado
                 // nem substituir o destino de uma navegação explícita ainda ativa.
                 if (explicitNavigationAtStart != null &&
-                    url == explicitNavigationAtStart.first &&
+                    explicitNavigationAtStart.first.isNotBlank() &&
                     explicitNavigationAtStart.first != explicitNavigationAtStart.second &&
-                    v.url != explicitNavigationAtStart.first) return
+                    url == explicitNavigationAtStart.first) {
+                    // O callback pertence à página anterior. Não consultar v.url:
+                    // getUrl() pode continuar apontando para o documento antigo
+                    // enquanto a navegação nova ainda não foi confirmada.
+                    return
+                }
                 if ((url.startsWith("http://") || url.startsWith("https://")) &&
                     t.pendingNavigationUrl != null && t.pendingNavigationUrl != url) {
                     t.pendingNavigationUrl = null
@@ -1620,9 +1625,13 @@ class MainActivity : ComponentActivity() {
                 // onPageFinished também pode chegar atrasado. A proteção precisa
                 // abranger esse callback, não apenas onPageStarted.
                 if (explicitNavigationAtFinish != null &&
-                    url == explicitNavigationAtFinish.first &&
+                    explicitNavigationAtFinish.first.isNotBlank() &&
                     explicitNavigationAtFinish.first != explicitNavigationAtFinish.second &&
-                    v.url != explicitNavigationAtFinish.first) return
+                    url == explicitNavigationAtFinish.first) {
+                    // onPageFinished antigo não representa a conclusão do destino
+                    // recém-solicitado, mesmo que WebView.url ainda seja a URL antiga.
+                    return
+                }
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                     v.evaluateJavascript(videoSpeedBootstrapScript(), null)
                 applyVideoSpeedToWebView(v)
