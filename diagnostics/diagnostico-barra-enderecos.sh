@@ -20,7 +20,7 @@ case "$MODE" in
     echo "Log limpo. Reproduza o problema no Navegador Maluco."
     echo "Digite, por exemplo, youtube.com e pressione Ir/Enter."
     echo "A captura ao vivo será encerrada com Ctrl+C."
-    adb logcat -v threadtime AddressDiag:I chromium:E cr_*:E AndroidRuntime:E '*:S'
+    adb logcat -v threadtime AddressDiag:I AndroidRuntime:E '*:S'
     ;;
   collect)
     need_adb
