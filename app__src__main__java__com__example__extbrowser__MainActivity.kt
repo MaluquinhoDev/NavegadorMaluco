@@ -7424,7 +7424,12 @@ class MainActivity : ComponentActivity() {
 
         // Registra a navegação antes de loadUrl: callbacks antigos não podem
         // substituir o destino digitado pelo usuário pelo endereço da HOME.
-        val previousAddress = targetView.url ?: targetTab.url
+        // Prefere a URL real da página, mas não usa about:blank como origem:
+        // em uma aba recém-criada, a HOME pode ainda estar carregando e WebView.url
+        // continuar vazio/about:blank enquanto Tab.url já guarda a HOME.
+        val previousAddress = targetView.url
+            ?.takeIf { it.isNotBlank() && !it.equals("about:blank", ignoreCase = true) }
+            ?: targetTab.url
         // Cancela a navegação anterior antes de iniciar a solicitada pelo usuário.
         targetView.stopLoading()
         explicitAddressTargets[targetView] = previousAddress to url
