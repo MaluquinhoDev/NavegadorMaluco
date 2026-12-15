@@ -1578,6 +1578,13 @@ class MainActivity : ComponentActivity() {
                 recordGoogleLoginAudit("Navegação iniciada · cookies terceiros: $cookieBefore → $cookieAfter", url, v)
                 recordGoogleLoginTransition(v, url, "início do documento")
                 val t = tabs.firstOrNull { it.view === v } ?: return
+                val explicitNavigationAtStart = explicitAddressTargets[v]
+                // Uma notificação da página anterior não pode limpar o estado
+                // nem substituir o destino de uma navegação explícita ainda ativa.
+                if (explicitNavigationAtStart != null &&
+                    url == explicitNavigationAtStart.first &&
+                    explicitNavigationAtStart.first != explicitNavigationAtStart.second &&
+                    v.url != explicitNavigationAtStart.first) return
                 if ((url.startsWith("http://") || url.startsWith("https://")) &&
                     t.pendingNavigationUrl != null && t.pendingNavigationUrl != url) {
                     t.pendingNavigationUrl = null
@@ -1601,7 +1608,6 @@ class MainActivity : ComponentActivity() {
                 val stalePreviousPage = expectedAddress != null &&
                     url == expectedAddress.first && url != expectedAddress.second
                 if (!stalePreviousPage) {
-                    if (expectedAddress != null) explicitAddressTargets.remove(v)
                     val shownUrl = if (isNonReplayableRequest) t.url
                         else attentionBlockedSources[v] ?: url
                     t.url = shownUrl
@@ -1610,6 +1616,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
             override fun onPageFinished(v: WebView, url: String) {
+                val explicitNavigationAtFinish = explicitAddressTargets[v]
+                // onPageFinished também pode chegar atrasado. A proteção precisa
+                // abranger esse callback, não apenas onPageStarted.
+                if (explicitNavigationAtFinish != null &&
+                    url == explicitNavigationAtFinish.first &&
+                    explicitNavigationAtFinish.first != explicitNavigationAtFinish.second &&
+                    v.url != explicitNavigationAtFinish.first) return
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                     v.evaluateJavascript(videoSpeedBootstrapScript(), null)
                 applyVideoSpeedToWebView(v)
@@ -1856,6 +1869,11 @@ class MainActivity : ComponentActivity() {
                     else attentionBlockedSources[v] ?: url
                 if (attentionBlockedSources[v] == null && !isNonReplayableRequest) t.title = v.title ?: url
                 t.url = shownUrl
+                // Só encerra a proteção depois de a navegação atual terminar.
+                if (explicitNavigationAtFinish != null &&
+                    url != explicitNavigationAtFinish.first && v.url == url) {
+                    explicitAddressTargets.remove(v)
+                }
                 if (v === webView) { updateFavorite(); persistTabs() }
                 else if (pendingCleared) persistTabs()
                 scanDeclaredMedia(v)
@@ -2441,7 +2459,9 @@ class MainActivity : ComponentActivity() {
                 if (retryUrl != null) "retomada de navegação pendente" else "reativação de aba")
             newView.loadUrl(targetUrl)
         }
-        urlBar.setText(activeTab.pendingNavigationUrl ?: attentionBlockedSources[newView] ?: newView.url ?: activeTab.url)
+        urlBar.setText(explicitAddressTargets[newView]?.second
+            ?: activeTab.pendingNavigationUrl ?: attentionBlockedSources[newView]
+            ?: newView.url ?: activeTab.url)
         tabs[activeIndex].lastUsed = SystemClock.elapsedRealtime()
         updateProfileIndicator()
         servedBlockUrl = null
@@ -7325,7 +7345,8 @@ class MainActivity : ComponentActivity() {
         if (!loaded) return
         val entries = org.json.JSONArray()
         tabs.forEach { tab ->
-            val url = if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
+            val url = explicitAddressTargets[tab.view]?.second
+                ?: if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
                 else tab.pendingNavigationUrl?.takeIf { tab.pendingNavigationMethod == "GET" }
                     ?: attentionBlockedSources[tab.view] ?: tab.view.url ?: tab.url
             entries.put(org.json.JSONObject().put("url", url)
@@ -7347,9 +7368,10 @@ class MainActivity : ComponentActivity() {
         }
         getSharedPreferences("tabs", MODE_PRIVATE).edit()
             .putString("urls", tabs.joinToString("\n") { tab ->
-                if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
-                else tab.pendingNavigationUrl?.takeIf { tab.pendingNavigationMethod == "GET" }
-                    ?: attentionBlockedSources[tab.view] ?: tab.view.url ?: tab.url
+                explicitAddressTargets[tab.view]?.second
+                    ?: if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
+                    else tab.pendingNavigationUrl?.takeIf { tab.pendingNavigationMethod == "GET" }
+                        ?: attentionBlockedSources[tab.view] ?: tab.view.url ?: tab.url
             })
             .putString("constellations_v1", entries.toString())
             .putString("active_id", tabs.getOrNull(activeIndex)?.id)
@@ -7393,7 +7415,10 @@ class MainActivity : ComponentActivity() {
 
         // Registra a navegação antes de loadUrl: callbacks antigos não podem
         // substituir o destino digitado pelo usuário pelo endereço da HOME.
-        explicitAddressTargets[targetView] = targetTab.url to url
+        val previousAddress = targetView.url ?: targetTab.url
+        // Cancela a navegação anterior antes de iniciar a solicitada pelo usuário.
+        targetView.stopLoading()
+        explicitAddressTargets[targetView] = previousAddress to url
         targetTab.url = url
         targetTab.pendingNavigationUrl = null
         targetTab.pendingNavigationReason = null
