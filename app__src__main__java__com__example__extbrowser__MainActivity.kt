@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
     private val translatedViews = WeakHashMap<WebView, Boolean>()
     // Impede que um callback atrasado da página anterior sobrescreva o endereço
     // que acabou de ser enviado pelo usuário na barra.
-    private val explicitAddressTargets = WeakHashMap<WebView, String>()
+    private val explicitAddressTargets = WeakHashMap<WebView, Pair<String, String>>()
     private var automaticParkingInProgress = false
     private val constellations = mutableListOf("Exploração", "Estudos", "Entretenimento", "Trabalho")
 
@@ -1598,13 +1598,10 @@ class MainActivity : ComponentActivity() {
                 // Ao submeter um endereço, o WebView ainda pode entregar um callback
                 // atrasado da página anterior (por exemplo, a HOME/Wikipedia). Não
                 // permita que esse callback restaure o endereço antigo na aba/barra.
-                val stalePreviousPage = expectedAddress != null && url == t.url &&
-                    url != expectedAddress
+                val stalePreviousPage = expectedAddress != null &&
+                    url == expectedAddress.first && url != expectedAddress.second
                 if (!stalePreviousPage) {
-                    if (expectedAddress != null &&
-                        websiteHost(url) == websiteHost(expectedAddress)) {
-                        explicitAddressTargets.remove(v)
-                    }
+                    if (expectedAddress != null) explicitAddressTargets.remove(v)
                     val shownUrl = if (isNonReplayableRequest) t.url
                         else attentionBlockedSources[v] ?: url
                     t.url = shownUrl
@@ -7396,7 +7393,7 @@ class MainActivity : ComponentActivity() {
 
         // Registra a navegação antes de loadUrl: callbacks antigos não podem
         // substituir o destino digitado pelo usuário pelo endereço da HOME.
-        explicitAddressTargets[targetView] = url
+        explicitAddressTargets[targetView] = targetTab.url to url
         targetTab.url = url
         targetTab.pendingNavigationUrl = null
         targetTab.pendingNavigationReason = null
