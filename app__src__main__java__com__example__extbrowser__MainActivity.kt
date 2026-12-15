@@ -7585,11 +7585,11 @@ class MainActivity : ComponentActivity() {
             }
             "dispensar" -> {
                 Attention.requestDismiss(id)
-                Attention.verdictForSite(id)?.let { loadBlock(it) } ?: webView.loadUrl(returnUrl)
+                Attention.verdictForSite(id)?.let { loadBlock(it) } ?: loadUrlTracked(webView, returnUrl, "atencao-retorno")
             }
             "confirmar" -> {
-                if (Attention.confirmDismiss(id)) webView.loadUrl(returnUrl)
-                else Attention.verdictForSite(id)?.let { loadBlock(it) } ?: webView.loadUrl(returnUrl)
+                if (Attention.confirmDismiss(id)) loadUrlTracked(webView, returnUrl, "atencao-retorno")
+                else Attention.verdictForSite(id)?.let { loadBlock(it) } ?: loadUrlTracked(webView, returnUrl, "atencao-retorno")
             }
         }
     }
