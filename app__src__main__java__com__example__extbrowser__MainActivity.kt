@@ -1173,8 +1173,10 @@ class MainActivity : ComponentActivity() {
             imeOptions = EditorInfo.IME_ACTION_GO
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setOnEditorActionListener { field, actionId, event ->
-                val enterPressed = event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER &&
-                    event.action == android.view.KeyEvent.ACTION_UP
+                val enterPressed = event?.let {
+                    it.keyCode == android.view.KeyEvent.KEYCODE_ENTER &&
+                        it.action == android.view.KeyEvent.ACTION_UP
+                } == true
                 val submitAction = actionId == EditorInfo.IME_ACTION_GO ||
                     actionId == EditorInfo.IME_ACTION_DONE ||
                     actionId == EditorInfo.IME_ACTION_SEARCH
