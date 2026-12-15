@@ -1610,22 +1610,6 @@ class MainActivity : ComponentActivity() {
         view.settings.javaScriptCanOpenWindowsAutomatically = false
         WebView.setWebContentsDebuggingEnabled((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
         view.webViewClient = object : WebViewClient() {
-            override fun onReceivedError(
-                view: WebView, request: WebResourceRequest, error: WebResourceError
-            ) {
-                if (request.isForMainFrame) {
-                    recordAddressDiagnostic("Erro de rede · código=${error.errorCode}", request.url.toString())
-                }
-                super.onReceivedError(view, request, error)
-            }
-            override fun onReceivedHttpError(
-                view: WebView, request: WebResourceRequest, response: WebResourceResponse
-            ) {
-                if (request.isForMainFrame) {
-                    recordAddressDiagnostic("Erro HTTP · status=${response.statusCode}", request.url.toString())
-                }
-                super.onReceivedHttpError(view, request, response)
-            }
             override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
                 recordAddressDiagnostic("onPageStarted", url)
                 if (inspectPopupNavigation(v, url)) return
@@ -2040,6 +2024,9 @@ class MainActivity : ComponentActivity() {
             }
             override fun onReceivedHttpError(v: WebView, request: WebResourceRequest,
                                              errorResponse: WebResourceResponse) {
+                if (request.isForMainFrame) {
+                    recordAddressDiagnostic("Erro HTTP · status=${errorResponse.statusCode}", request.url.toString())
+                }
                 recordGoogleLoginAudit("HTTP ${errorResponse.statusCode} · " +
                     (if (request.isForMainFrame) "documento principal" else "subrecurso"),
                     request.url.toString(), v)
@@ -2086,6 +2073,9 @@ class MainActivity : ComponentActivity() {
             }
             override fun onReceivedError(v: WebView, request: WebResourceRequest,
                                          error: WebResourceError) {
+                if (request.isForMainFrame) {
+                    recordAddressDiagnostic("Erro de rede · código=${error.errorCode}", request.url.toString())
+                }
                 recordGoogleLoginAudit("Erro de rede ${error.errorCode} · " +
                     (if (request.isForMainFrame) "documento principal" else "subrecurso"),
                     request.url.toString(), v)
