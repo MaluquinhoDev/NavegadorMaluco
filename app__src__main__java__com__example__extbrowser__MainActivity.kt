@@ -334,6 +334,13 @@ class MainActivity : ComponentActivity() {
     /** Histórico de navegação privado e limitado; nunca promete restaurar DOM, senha ou reprodução. */
     private fun saveTabNavigation(tab: Tab) {
         runCatching {
+            // Durante uma navegação explícita, não persistir o histórico antigo da WebView.
+            val explicitTarget = explicitAddressTargets[tab.view]?.second
+            if (!explicitTarget.isNullOrBlank() && tab.view.url != explicitTarget) {
+                deleteTabNavigation(tab.id)
+                recordAddressDiagnostic("Histórico antigo descartado durante navegação explícita", explicitTarget)
+                return@runCatching
+            }
             val state = Bundle()
             if (tab.view.saveState(state) == null) return@runCatching
             val parcel = Parcel.obtain()
@@ -354,7 +361,22 @@ class MainActivity : ComponentActivity() {
             val bytes = file.readBytes()
             parcel.unmarshall(bytes, 0, bytes.size)
             parcel.setDataPosition(0)
-            tab.view.restoreState(parcel.readBundle(javaClass.classLoader) ?: return@runCatching false) != null
+            val restored = tab.view.restoreState(
+                parcel.readBundle(javaClass.classLoader) ?: return@runCatching false
+            ) != null
+            if (restored) {
+                val restoredHost = websiteHost(tab.view.url)
+                val expectedHost = websiteHost(tab.url)
+                if (restoredHost != null && expectedHost != null && restoredHost != expectedHost) {
+                    // O snapshot não pertence ao endereço persistido para esta aba.
+                    tab.view.stopLoading()
+                    tab.view.clearHistory()
+                    tab.view.loadUrl(tab.url)
+                    recordAddressDiagnostic("Snapshot incompatível descartado", tab.url)
+                    return@runCatching false
+                }
+            }
+            restored
         } finally { parcel.recycle() }
     }.getOrDefault(false)
 
@@ -2093,7 +2115,17 @@ class MainActivity : ComponentActivity() {
             override fun onRenderProcessGone(v: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
                 val index = tabs.indexOfFirst { it.view === v }
                 val old = tabs.getOrNull(index)
-                val address = old?.let { attentionBlockedSources[v] ?: v.url ?: it.url } ?: HOME
+                // A navegação digitada tem precedência sobre URL/estado antigo da WebView.
+                val address = explicitAddressTargets[v]?.second
+                    ?: attentionBlockedSources[v]
+                    ?: old?.pendingNavigationUrl?.takeIf { old.pendingNavigationMethod == "GET" }
+                    ?: old?.url
+                    ?: v.url
+                    ?: HOME
+                recordAddressDiagnostic(
+                    "Renderizador encerrado · crash=${detail.didCrash()} · destino recuperado",
+                    address
+                )
                 (v.parent as? android.view.ViewGroup)?.removeView(v)
                 pendingPopups.remove(v)
                 popupReviews.remove(v)
@@ -2107,7 +2139,12 @@ class MainActivity : ComponentActivity() {
                 if (old != null) {
                     val replacement = old.copy(view = createWebView(old.profile), url = address)
                     tabs[index] = replacement
-                    restoreTabNavigation(replacement)
+                    // Não restaurar snapshot da WebView que acabou de falhar: ele pode
+                    // conter o documento anterior à navegação explícita. showActive()
+                    // carrega o endereço autoritativo da aba na WebView recém-criada.
+                    deleteTabNavigation(replacement.id)
+                    explicitAddressTargets.remove(v)
+                    recordAddressDiagnostic("WebView recriada sem restaurar snapshot", address)
                     if (index == activeIndex) showActive() else persistTabs()
                 }
                 Toast.makeText(this@MainActivity,
@@ -2673,7 +2710,8 @@ class MainActivity : ComponentActivity() {
         if (index !in tabs.indices || index == activeIndex) return
         val tab = tabs.removeAt(index)
         saveTabNavigation(tab)
-        val address = if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
+        val address = explicitAddressTargets[tab.view]?.second
+            ?: if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
             else tab.pendingNavigationUrl?.takeIf { tab.pendingNavigationMethod == "GET" }
                 ?: attentionBlockedSources[tab.view] ?: tab.view.url ?: tab.url
         if (address.startsWith("http://") || address.startsWith("https://")) {
@@ -7404,7 +7442,8 @@ class MainActivity : ComponentActivity() {
         if (!loaded) return
         val entries = org.json.JSONArray()
         tabs.forEach { tab ->
-            val url = if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
+            val url = explicitAddressTargets[tab.view]?.second
+                ?: if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
                 else tab.pendingNavigationUrl?.takeIf { tab.pendingNavigationMethod == "GET" }
                     ?: attentionBlockedSources[tab.view] ?: tab.view.url ?: tab.url
             entries.put(org.json.JSONObject().put("url", url)
