@@ -108,15 +108,20 @@ class MainActivity : ComponentActivity() {
     private fun addressDiagnosticHost(raw: String?): String =
         runCatching { Uri.parse(raw).host?.lowercase(java.util.Locale.ROOT) }
             .getOrNull()?.take(120) ?: "(sem host)"
-    private fun recordAddressDiagnostic(stage: String, raw: String? = null) {
+    private fun recordAddressDiagnostic(stage: String, raw: String? = null, sourceView: WebView? = null) {
         val resolved = raw?.let { resolveAddress(it) }
         val host = addressDiagnosticHost(resolved ?: raw)
-        val entry = "+${(SystemClock.elapsedRealtime() - addressDiagnosticStartedAt).coerceAtLeast(0)}ms · $stage · $host"
+        val tabId = sourceView?.let { view -> tabs.firstOrNull { it.view === view }?.id?.take(8) } ?: "sem-aba"
+        val entry = "+${(SystemClock.elapsedRealtime() - addressDiagnosticStartedAt).coerceAtLeast(0)}ms · aba=$tabId · $stage · $host"
         synchronized(addressDiagnosticEvents) {
             if (addressDiagnosticEvents.size >= 100) addressDiagnosticEvents.removeFirst()
             addressDiagnosticEvents.addLast(entry)
         }
         android.util.Log.i("AddressDiag", entry)
+    }
+    private fun loadUrlTracked(targetView: WebView, targetUrl: String, reason: String) {
+        recordAddressDiagnostic("loadUrl interno · origem=$reason", targetUrl, targetView)
+        targetView.loadUrl(targetUrl)
     }
     private fun addressDiagnosticReport(): String {
         val current = webView.url
@@ -371,7 +376,7 @@ class MainActivity : ComponentActivity() {
                     // O snapshot não pertence ao endereço persistido para esta aba.
                     tab.view.stopLoading()
                     tab.view.clearHistory()
-                    tab.view.loadUrl(tab.url)
+                    loadUrlTracked(tab.view, tab.url, "restauracao-aba")
                     recordAddressDiagnostic("Snapshot incompatível descartado", tab.url)
                     return@runCatching false
                 }
@@ -1633,7 +1638,7 @@ class MainActivity : ComponentActivity() {
         WebView.setWebContentsDebuggingEnabled((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
         view.webViewClient = object : WebViewClient() {
             override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
-                recordAddressDiagnostic("onPageStarted", url)
+                recordAddressDiagnostic("onPageStarted", url, v)
                 if (inspectPopupNavigation(v, url)) return
                 val expectedAddress = explicitAddressTargets[v]
                 if (expectedAddress != null && expectedAddress.first.isNotBlank() &&
@@ -1681,7 +1686,7 @@ class MainActivity : ComponentActivity() {
                 if (v === webView) { updateFavorite(); updateInstagramOverlay() }
             }
             override fun onPageFinished(v: WebView, url: String) {
-                recordAddressDiagnostic("onPageFinished", url)
+                recordAddressDiagnostic("onPageFinished", url, v)
                 val expectedAddress = explicitAddressTargets[v]
                 if (expectedAddress != null && expectedAddress.first.isNotBlank() &&
                     expectedAddress.first != expectedAddress.second && url == expectedAddress.first) {
@@ -1935,9 +1940,8 @@ class MainActivity : ComponentActivity() {
                 if (attentionBlockedSources[v] == null && !isNonReplayableRequest) t.title = v.title ?: url
                 t.url = shownUrl
                 val expectedAddressAtFinish = explicitAddressTargets[v]
-                if (expectedAddressAtFinish != null &&
-                    url != expectedAddressAtFinish.first && v.url == url) {
-                    explicitAddressTargets.remove(v)
+                if (expectedAddressAtFinish != null && v.url == url) {
+                    recordAddressDiagnostic("Destino explícito concluído · proteção mantida", url, v)
                 }
                 if (v === webView) { updateFavorite(); persistTabs() }
                 else if (pendingCleared) persistTabs()
@@ -1965,8 +1969,24 @@ class MainActivity : ComponentActivity() {
                     // A API não chama este callback para loadUrl() iniciado pelo próprio aplicativo.
                     recordAddressDiagnostic(
                         "Solicitação de página · redirect=${request.isRedirect} · gesto=${request.hasGesture()} · método=${request.method}",
-                        target.toString()
+                        target.toString(), v
                     )
+                    val explicitTarget = explicitAddressTargets[v]?.second
+                    val expectedHost = websiteHost(explicitTarget)
+                    val requestedHost = target.host?.lowercase(java.util.Locale.ROOT)
+                    val sameSiteHost = expectedHost != null && requestedHost != null &&
+                        (requestedHost == expectedHost || requestedHost.endsWith(".$expectedHost"))
+                    if (explicitTarget != null && !request.hasGesture() && !sameSiteHost) {
+                        recordAddressDiagnostic(
+                            "Navegação automática externa bloqueada · destino explícito preservado",
+                            target.toString(), v
+                        )
+                        return true
+                    }
+                    if (explicitTarget != null && request.hasGesture()) {
+                        explicitAddressTargets.remove(v)
+                        recordAddressDiagnostic("Proteção encerrada por navegação do usuário", target.toString(), v)
+                    }
                     val (before, after) = applyLoginCookiePolicy(v, target.toString())
                     if (before != after)
                         recordGoogleLoginAudit("Política antes da navegação: $before → $after", target.toString(), v)
@@ -2494,7 +2514,7 @@ class MainActivity : ComponentActivity() {
                     val fallbackUri = fallback?.let { Uri.parse(it) }
                     if (fallbackUri?.scheme == "https" || fallbackUri?.scheme == "http") {
                         recordAddressDiagnostic("loadUrl interno · fallback de intent", fallback)
-                        webView.loadUrl(fallback!!)
+                        loadUrlTracked(webView, fallback!!, "fallback-intent")
                     } else {
                         Toast.makeText(this, "Aplicativo necessário não instalado", Toast.LENGTH_SHORT).show()
                     }
@@ -2554,7 +2574,7 @@ class MainActivity : ComponentActivity() {
                 if (retryUrl != null) "loadUrl interno · retomada pendente" else "loadUrl interno · reativação de aba",
                 targetUrl
             )
-            newView.loadUrl(targetUrl)
+            loadUrlTracked(newView, targetUrl, if (retryUrl != null) "retomada-pendente" else "reativacao-aba")
         }
         urlBar.setText(activeTab.pendingNavigationUrl ?: attentionBlockedSources[newView] ?: newView.url ?: activeTab.url)
         tabs[activeIndex].lastUsed = SystemClock.elapsedRealtime()
@@ -3352,7 +3372,7 @@ class MainActivity : ComponentActivity() {
                 val target = request.url
                 if (target.scheme == "http" || target.scheme == "https") {
                     dialog.dismiss()
-                    sourceView.loadUrl(target.toString())
+                    loadUrlTracked(sourceView, target.toString(), "link-modo-leitura")
                 }
                 return true
             }
@@ -7492,12 +7512,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun navigate(input: String) {
-        recordAddressDiagnostic("Comando de navegação recebido", input)
+        recordAddressDiagnostic("Comando de navegação recebido", input, webView)
         val url = resolveAddress(input) ?: run {
             recordAddressDiagnostic("Entrada vazia ou não resolvida")
             return
         }
-        recordAddressDiagnostic("Destino resolvido", url)
+        recordAddressDiagnostic("Destino resolvido", url, targetView)
         val targetView = webView
         val targetTab = tabs.getOrNull(activeIndex) ?: return
         val previousUrl = targetView.url?.takeIf {
@@ -7520,7 +7540,7 @@ class MainActivity : ComponentActivity() {
         configureSiteDisplay(targetView, url)
         applyLoginCookiePolicy(targetView, url)
         recordGoogleLoginAppNavigation(targetView, url, "barra de endereços ou comando")
-        recordAddressDiagnostic("loadUrl enviado ao WebView", url)
+        recordAddressDiagnostic("loadUrl explícito enviado ao WebView", url, targetView)
         targetView.loadUrl(url)
         updateInstagramOverlay()
         urlBar.clearFocus()
@@ -7559,8 +7579,8 @@ class MainActivity : ComponentActivity() {
         when (u.host) {
             "resgatar" -> {
                 if (Attention.verdictForSite(id)?.reason == "O limite diário foi atingido." &&
-                    AttentionRewards.redeem(id, 5)) webView.loadUrl(returnUrl)
-                else Attention.verdictForSite(id)?.let { loadBlock(it) } ?: webView.loadUrl(returnUrl)
+                    AttentionRewards.redeem(id, 5)) loadUrlTracked(webView, returnUrl, "atencao-resgate")
+                else Attention.verdictForSite(id)?.let { loadBlock(it) } ?: loadUrlTracked(webView, returnUrl, "atencao-retorno")
             }
             "dispensar" -> {
                 Attention.requestDismiss(id)
