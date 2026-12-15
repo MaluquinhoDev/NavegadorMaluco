@@ -2118,7 +2118,7 @@ class MainActivity : ComponentActivity() {
                 // A navegação digitada tem precedência sobre URL/estado antigo da WebView.
                 val address = explicitAddressTargets[v]?.second
                     ?: attentionBlockedSources[v]
-                    ?: old?.pendingNavigationUrl?.takeIf { old.pendingNavigationMethod == "GET" }
+                    ?: old?.takeIf { it.pendingNavigationMethod == "GET" }?.pendingNavigationUrl
                     ?: old?.url
                     ?: v.url
                     ?: HOME
@@ -7465,7 +7465,8 @@ class MainActivity : ComponentActivity() {
         }
         getSharedPreferences("tabs", MODE_PRIVATE).edit()
             .putString("urls", tabs.joinToString("\n") { tab ->
-                if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
+                explicitAddressTargets[tab.view]?.second
+                    ?: if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
                 else tab.pendingNavigationUrl?.takeIf { tab.pendingNavigationMethod == "GET" }
                     ?: attentionBlockedSources[tab.view] ?: tab.view.url ?: tab.url
             })
