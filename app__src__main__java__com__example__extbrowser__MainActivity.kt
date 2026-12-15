@@ -104,6 +104,9 @@ class MainActivity : ComponentActivity() {
     private var translationManager: TranslationManager? = null
     private var translationRequestView: WebView? = null
     private val translatedViews = WeakHashMap<WebView, Boolean>()
+    // Impede que um callback atrasado da página anterior sobrescreva o endereço
+    // que acabou de ser enviado pelo usuário na barra.
+    private val explicitAddressTargets = WeakHashMap<WebView, Pair<String, String>>()
     private var automaticParkingInProgress = false
     private val constellations = mutableListOf("Exploração", "Estudos", "Entretenimento", "Trabalho")
 
@@ -1172,8 +1175,20 @@ class MainActivity : ComponentActivity() {
             background = uiShape(uiInputSurface(), 14, true)
             imeOptions = EditorInfo.IME_ACTION_GO
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setOnEditorActionListener { _, id, _ ->
-                if (id == EditorInfo.IME_ACTION_GO) { navigate(text.toString()); true } else false
+            setOnEditorActionListener { field, actionId, event ->
+                val enterPressed = event?.let {
+                    it.keyCode == android.view.KeyEvent.KEYCODE_ENTER &&
+                        it.action == android.view.KeyEvent.ACTION_UP
+                } == true
+                val submitAction = actionId == EditorInfo.IME_ACTION_GO ||
+                    actionId == EditorInfo.IME_ACTION_DONE ||
+                    actionId == EditorInfo.IME_ACTION_SEARCH
+                if (submitAction || enterPressed) {
+                    navigate(field.text?.toString().orEmpty())
+                    true
+                } else {
+                    false
+                }
             }
         }
         tabsButton = uiAction("Abas").apply { setOnClickListener { showTabs() } }
@@ -1563,6 +1578,18 @@ class MainActivity : ComponentActivity() {
                 recordGoogleLoginAudit("Navegação iniciada · cookies terceiros: $cookieBefore → $cookieAfter", url, v)
                 recordGoogleLoginTransition(v, url, "início do documento")
                 val t = tabs.firstOrNull { it.view === v } ?: return
+                val explicitNavigationAtStart = explicitAddressTargets[v]
+                // Uma notificação da página anterior não pode limpar o estado
+                // nem substituir o destino de uma navegação explícita ainda ativa.
+                if (explicitNavigationAtStart != null &&
+                    explicitNavigationAtStart.first.isNotBlank() &&
+                    explicitNavigationAtStart.first != explicitNavigationAtStart.second &&
+                    url == explicitNavigationAtStart.first) {
+                    // O callback pertence à página anterior. Não consultar v.url:
+                    // getUrl() pode continuar apontando para o documento antigo
+                    // enquanto a navegação nova ainda não foi confirmada.
+                    return
+                }
                 if ((url.startsWith("http://") || url.startsWith("https://")) &&
                     t.pendingNavigationUrl != null && t.pendingNavigationUrl != url) {
                     t.pendingNavigationUrl = null
@@ -1579,13 +1606,32 @@ class MainActivity : ComponentActivity() {
                 }
                 translatedViews.remove(v)
                 synchronized(mediaCandidateLock) { mediaCandidates.remove(v); mediaRequestOrigins.remove(v); mediaNetworkSignals.remove(v) }
-                val shownUrl = if (isNonReplayableRequest) t.url
-                    else attentionBlockedSources[v] ?: url
-                t.url = shownUrl
-                if (v === webView && !urlBar.hasFocus()) urlBar.setText(shownUrl)
-                if (v === webView) { updateFavorite(); updateInstagramOverlay() }
+                val expectedAddress = explicitAddressTargets[v]
+                // Ao submeter um endereço, o WebView ainda pode entregar um callback
+                // atrasado da página anterior (por exemplo, a HOME/Wikipedia). Não
+                // permita que esse callback restaure o endereço antigo na aba/barra.
+                val stalePreviousPage = expectedAddress != null &&
+                    url == expectedAddress.first && url != expectedAddress.second
+                if (!stalePreviousPage) {
+                    val shownUrl = if (isNonReplayableRequest) t.url
+                        else attentionBlockedSources[v] ?: url
+                    t.url = shownUrl
+                    if (v === webView && !urlBar.hasFocus()) urlBar.setText(shownUrl)
+                    if (v === webView) { updateFavorite(); updateInstagramOverlay() }
+                }
             }
             override fun onPageFinished(v: WebView, url: String) {
+                val explicitNavigationAtFinish = explicitAddressTargets[v]
+                // onPageFinished também pode chegar atrasado. A proteção precisa
+                // abranger esse callback, não apenas onPageStarted.
+                if (explicitNavigationAtFinish != null &&
+                    explicitNavigationAtFinish.first.isNotBlank() &&
+                    explicitNavigationAtFinish.first != explicitNavigationAtFinish.second &&
+                    url == explicitNavigationAtFinish.first) {
+                    // onPageFinished antigo não representa a conclusão do destino
+                    // recém-solicitado, mesmo que WebView.url ainda seja a URL antiga.
+                    return
+                }
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                     v.evaluateJavascript(videoSpeedBootstrapScript(), null)
                 applyVideoSpeedToWebView(v)
@@ -1832,6 +1878,11 @@ class MainActivity : ComponentActivity() {
                     else attentionBlockedSources[v] ?: url
                 if (attentionBlockedSources[v] == null && !isNonReplayableRequest) t.title = v.title ?: url
                 t.url = shownUrl
+                // Só encerra a proteção depois de a navegação atual terminar.
+                if (explicitNavigationAtFinish != null &&
+                    url != explicitNavigationAtFinish.first && v.url == url) {
+                    explicitAddressTargets.remove(v)
+                }
                 if (v === webView) { updateFavorite(); persistTabs() }
                 else if (pendingCleared) persistTabs()
                 scanDeclaredMedia(v)
@@ -2417,7 +2468,9 @@ class MainActivity : ComponentActivity() {
                 if (retryUrl != null) "retomada de navegação pendente" else "reativação de aba")
             newView.loadUrl(targetUrl)
         }
-        urlBar.setText(activeTab.pendingNavigationUrl ?: attentionBlockedSources[newView] ?: newView.url ?: activeTab.url)
+        urlBar.setText(explicitAddressTargets[newView]?.second
+            ?: activeTab.pendingNavigationUrl ?: attentionBlockedSources[newView]
+            ?: newView.url ?: activeTab.url)
         tabs[activeIndex].lastUsed = SystemClock.elapsedRealtime()
         updateProfileIndicator()
         servedBlockUrl = null
@@ -7301,7 +7354,8 @@ class MainActivity : ComponentActivity() {
         if (!loaded) return
         val entries = org.json.JSONArray()
         tabs.forEach { tab ->
-            val url = if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
+            val url = explicitAddressTargets[tab.view]?.second
+                ?: if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
                 else tab.pendingNavigationUrl?.takeIf { tab.pendingNavigationMethod == "GET" }
                     ?: attentionBlockedSources[tab.view] ?: tab.view.url ?: tab.url
             entries.put(org.json.JSONObject().put("url", url)
@@ -7323,29 +7377,75 @@ class MainActivity : ComponentActivity() {
         }
         getSharedPreferences("tabs", MODE_PRIVATE).edit()
             .putString("urls", tabs.joinToString("\n") { tab ->
-                if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
-                else tab.pendingNavigationUrl?.takeIf { tab.pendingNavigationMethod == "GET" }
-                    ?: attentionBlockedSources[tab.view] ?: tab.view.url ?: tab.url
+                explicitAddressTargets[tab.view]?.second
+                    ?: if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
+                    else tab.pendingNavigationUrl?.takeIf { tab.pendingNavigationMethod == "GET" }
+                        ?: attentionBlockedSources[tab.view] ?: tab.view.url ?: tab.url
             })
             .putString("constellations_v1", entries.toString())
             .putString("active_id", tabs.getOrNull(activeIndex)?.id)
             .putInt("active", activeIndex).apply()
     }
 
-    private fun navigate(input: String) {
-        val t = input.trim()
-        if (t.isBlank()) return
-        val url = when {
-            t.startsWith("http://") || t.startsWith("https://") -> t
-            t.contains(".") && !t.contains(" ") -> "https://$t"
-            else -> "https://duckduckgo.com/?q=" + Uri.encode(t)
+    /**
+     * Resolve o texto da barra sem confundir pesquisas com endereços.
+     * Aceita domínios com caminho, consulta e fragmento (ex.: youtube.com/watch?v=...).
+     */
+    private fun resolveAddress(input: String): String? {
+        val value = input.trim()
+        if (value.isBlank()) return null
+
+        val explicitHttpUrl = value.startsWith("http://", ignoreCase = true) ||
+            value.startsWith("https://", ignoreCase = true)
+        if (explicitHttpUrl) {
+            val parsed = Uri.parse(value)
+            return value.takeIf {
+                (parsed.scheme.equals("http", true) || parsed.scheme.equals("https", true)) &&
+                    !parsed.host.isNullOrBlank()
+            } ?: ("https://duckduckgo.com/?q=" + Uri.encode(value))
         }
-        configureSiteDisplay(webView, url)
-        applyLoginCookiePolicy(webView, url)
-        recordGoogleLoginAppNavigation(webView, url, "barra de endereços ou comando")
-        webView.loadUrl(url)
+
+        val candidate = if (value.startsWith("//")) "https:$value" else "https://$value"
+        val parsed = Uri.parse(candidate)
+        val host = parsed.host.orEmpty()
+        val hasWhitespace = value.any { it.isWhitespace() }
+        val looksLikeHost = !hasWhitespace && host.isNotBlank() &&
+            (host.contains('.') || host.equals("localhost", true) ||
+                host.matches(Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")))
+
+        return if (looksLikeHost) candidate
+        else "https://duckduckgo.com/?q=" + Uri.encode(value)
+    }
+
+    private fun navigate(input: String) {
+        val url = resolveAddress(input) ?: return
+        val targetView = webView
+        val targetTab = tabs.firstOrNull { it.view === targetView } ?: return
+
+        // Registra a navegação antes de loadUrl: callbacks antigos não podem
+        // substituir o destino digitado pelo usuário pelo endereço da HOME.
+        // Prefere a URL real da página, mas não usa about:blank como origem:
+        // em uma aba recém-criada, a HOME pode ainda estar carregando e WebView.url
+        // continuar vazio/about:blank enquanto Tab.url já guarda a HOME.
+        val previousAddress = targetView.url
+            ?.takeIf { it.isNotBlank() && !it.equals("about:blank", ignoreCase = true) }
+            ?: targetTab.url
+        // Cancela a navegação anterior antes de iniciar a solicitada pelo usuário.
+        targetView.stopLoading()
+        explicitAddressTargets[targetView] = previousAddress to url
+        targetTab.url = url
+        targetTab.pendingNavigationUrl = null
+        targetTab.pendingNavigationReason = null
+        targetTab.pendingNavigationMethod = "GET"
+        urlBar.setText(url)
+
+        configureSiteDisplay(targetView, url)
+        applyLoginCookiePolicy(targetView, url)
+        recordGoogleLoginAppNavigation(targetView, url, "barra de endereços ou comando")
+        targetView.loadUrl(url)
         updateInstagramOverlay()
         urlBar.clearFocus()
+        persistTabs()
     }
 
     private fun htmlResponse(html: String) = WebResourceResponse("text/html", "utf-8", 200, "OK", emptyMap(), ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
