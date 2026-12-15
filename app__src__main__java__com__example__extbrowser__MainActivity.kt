@@ -446,8 +446,10 @@ class MainActivity : ComponentActivity() {
 
     private fun siteDisplayMode(url: String?): String {
         val host = websiteHost(url) ?: return "mobile"
-        return getSharedPreferences("site_display_modes", MODE_PRIVATE)
+        val stored = getSharedPreferences("site_display_modes", MODE_PRIVATE)
             .getString(host, "mobile") ?: "mobile"
+        // Migra automaticamente a preferência híbrida antiga para Equilibrado.
+        return if (stored == "hybrid") "balanced" else stored
     }
 
     /** Preferência explícita por domínio. Nunca aplica a otimização a sites não configurados. */
@@ -508,27 +510,33 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun configureSiteDisplay(view: WebView, url: String?) {
-        // Exceção restrita ao Instagram híbrido: permite play() disparado
-        // pelo controle nativo, que não é reconhecido como gesto DOM da página.
+        val mode = siteDisplayMode(url)
         val host = websiteHost(url)
         val instagram = host == "instagram.com" || host?.endsWith(".instagram.com") == true
-        view.settings.mediaPlaybackRequiresUserGesture =
-            !(instagram && siteDisplayMode(url) == "hybrid")
-        when (siteDisplayMode(url)) {
-            "desktop", "hybrid" -> {
-                // Apenas a identificação desktop; o modo híbrido mantém viewport
-                // estreita e CSS responsivo no tamanho real do aparelho.
+        view.settings.mediaPlaybackRequiresUserGesture = !(instagram && mode == "balanced")
+
+        when (mode) {
+            "desktop" -> {
+                // Desktop explícito: identidade desktop e viewport ampla.
                 val version = Regex("Chrome/([0-9.]+)")
                     .find(defaultWebUserAgent)?.groupValues?.getOrNull(1) ?: "120.0.0.0"
                 view.settings.userAgentString =
                     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 " +
                     "(KHTML, like Gecko) Chrome/$version Safari/537.36"
-                val desktop = siteDisplayMode(url) == "desktop"
-                view.settings.useWideViewPort = desktop
-                view.settings.loadWithOverviewMode = desktop
+                view.settings.useWideViewPort = true
+                view.settings.loadWithOverviewMode = true
+            }
+            "balanced" -> {
+                // Equilibrado: identidade Chrome Android sem marcador WebView,
+                // preservando interface móvel e viewport real do aparelho.
+                view.settings.userAgentString = defaultWebUserAgent
+                    .replace("; wv)", ")")
+                    .replace(" Version/4.0", "")
+                view.settings.useWideViewPort = false
+                view.settings.loadWithOverviewMode = false
             }
             else -> {
-                // Teste controlado de identidade: o motor permanece Chromium.
+                // Mobile: identidade original do Android System WebView.
                 val uaMode = if (isSeuImposto(url)) seuImpostoUaProbe() else "webview"
                 view.settings.userAgentString = when (uaMode) {
                     "chrome" -> defaultWebUserAgent.replace("; wv)", ")")
@@ -556,10 +564,10 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Abra um site primeiro", Toast.LENGTH_SHORT).show()
             return
         }
-        val choices = arrayOf("Celular (padrão)",
-            "Híbrido: funções desktop + layout compacto",
-            "Computador: layout completo")
-        val modes = listOf("mobile", "hybrid", "desktop")
+        val choices = arrayOf("Mobile · identidade WebView",
+            "Equilibrado · Chrome móvel + layout compacto",
+            "Desktop · layout completo")
+        val modes = listOf("mobile", "balanced", "desktop")
         val selected = modes.indexOf(siteDisplayMode(currentUrl)).coerceAtLeast(0)
         AlertDialog.Builder(this).setTitle("Modo de exibição · $host")
             .setSingleChoiceItems(choices, selected) { dialog, index ->
@@ -1447,9 +1455,14 @@ class MainActivity : ComponentActivity() {
                     apply(event.target);
             }, true);
             document.addEventListener('ratechange', event => {
+                // O player do site tem prioridade: respeita a velocidade escolhida
+                // pelo usuário nos controles nativos em vez de restaurar a global.
                 if (event.target instanceof HTMLVideoElement &&
-                    event.target === chooseVideo() &&
-                    Math.abs(event.target.playbackRate - state.speed) > 0.001) apply(event.target);
+                    event.target === chooseVideo()) {
+                    const selectedRate = Number(event.target.playbackRate);
+                    if (Number.isFinite(selectedRate) && selectedRate >= 0.25 && selectedRate <= 4)
+                        state.speed = selectedRate;
+                }
             }, true);
             if (document.documentElement && window.MutationObserver) {
                 const observer = new MutationObserver(records => {
@@ -1544,7 +1557,7 @@ class MainActivity : ComponentActivity() {
                 val pageHost = websiteHost(url)
                 val instagramHybrid = (pageHost == "instagram.com" ||
                     pageHost?.endsWith(".instagram.com") == true) &&
-                    siteDisplayMode(url) == "hybrid"
+                    siteDisplayMode(url) == "balanced"
                 v.settings.mediaPlaybackRequiresUserGesture = !instagramHybrid
                 val (cookieBefore, cookieAfter) = applyLoginCookiePolicy(v, url)
                 recordGoogleLoginAudit("Navegação iniciada · cookies terceiros: $cookieBefore → $cookieAfter", url, v)
@@ -1824,7 +1837,7 @@ class MainActivity : ComponentActivity() {
                 scanDeclaredMedia(v)
                 val pageHost = websiteHost(url)
                 if ((pageHost == "instagram.com" || pageHost?.endsWith(".instagram.com") == true) &&
-                    siteDisplayMode(url) == "hybrid" &&
+                    siteDisplayMode(url) == "balanced" &&
                     getSharedPreferences("instagram_controls", MODE_PRIVATE).getBoolean("sound_on", false)) {
                     applyInstagramAudioIntent(v, true)
                 }
@@ -1854,6 +1867,8 @@ class MainActivity : ComponentActivity() {
                         target.toString(), v)
                     recordGoogleLoginTransition(v, target.toString(),
                         if (redirect) "redirecionamento HTTP" else "navegação solicitada")
+                    // Aplica a preferência do domínio de destino antes da requisição principal.
+                    configureSiteDisplay(v, target.toString())
                 }
                 if (target.scheme == "extbrowser") {
                     if (v === webView) handleBreakAction(target)
@@ -5624,7 +5639,7 @@ class MainActivity : ComponentActivity() {
         val url = tabs.getOrNull(activeIndex)?.view?.url ?: tabs.getOrNull(activeIndex)?.url
         val host = websiteHost(url)
         val instagram = host == "instagram.com" || host?.endsWith(".instagram.com") == true
-        overlay.visibility = if (instagram && siteDisplayMode(url) == "hybrid" &&
+        overlay.visibility = if (instagram && siteDisplayMode(url) == "balanced" &&
             playerPanel == null && !isInPictureInPictureMode) View.VISIBLE else View.GONE
         (overlay.layoutParams as? FrameLayout.LayoutParams)?.let {
             val side = getSharedPreferences("instagram_controls", MODE_PRIVATE)
@@ -5823,8 +5838,8 @@ class MainActivity : ComponentActivity() {
                 val currentUrl = webView.url
                 val host = websiteHost(currentUrl)
                 if ((host != "instagram.com" && host?.endsWith(".instagram.com") != true) ||
-                    siteDisplayMode(currentUrl) != "hybrid") {
-                    Toast.makeText(this@MainActivity, "Disponível no Instagram híbrido",
+                    siteDisplayMode(currentUrl) != "balanced") {
+                    Toast.makeText(this@MainActivity, "Disponível no Instagram em modo Equilibrado",
                         Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
@@ -5900,8 +5915,8 @@ class MainActivity : ComponentActivity() {
             setOnClickListener {
                 val host = websiteHost(webView.url)
                 if ((host != "instagram.com" && host?.endsWith(".instagram.com") != true) ||
-                    siteDisplayMode(webView.url) != "hybrid") {
-                    Toast.makeText(this@MainActivity, "Abra o Instagram híbrido", Toast.LENGTH_SHORT).show()
+                    siteDisplayMode(webView.url) != "balanced") {
+                    Toast.makeText(this@MainActivity, "Abra o Instagram em modo Equilibrado", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
                 webView.evaluateJavascript("""(function(){
@@ -5982,7 +5997,7 @@ class MainActivity : ComponentActivity() {
                 val currentUrl = webView.url
                 val host = websiteHost(currentUrl)
                 if ((host != "instagram.com" && host?.endsWith(".instagram.com") != true) ||
-                    siteDisplayMode(currentUrl) != "hybrid" ||
+                    siteDisplayMode(currentUrl) != "balanced" ||
                     Attention.checkNavigation(currentUrl ?: "") != null) {
                     Toast.makeText(this@MainActivity, "Controle de som indisponível neste momento",
                         Toast.LENGTH_SHORT).show()
