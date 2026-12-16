@@ -25,7 +25,7 @@ internal object NavigationDiagnostics {
             WebViewCompat.addNavigationListener(webView, object : NavigationListener {
                 override fun onNavigationStarted(navigation: Navigation) {
                     emit(
-                        "NAV_START · origem=" + if (navigation.wasInitiatedByPage()) "página" else "app/navegador" +
+                        "NAV_START · origem=" + (if (navigation.wasInitiatedByPage()) "página" else "app/navegador") +
                             " · history=${navigation.isHistory()} · reload=${navigation.isReload()} · " +
                             "back=${navigation.isBack()} · forward=${navigation.isForward()} · " +
                             "restore=${navigation.isRestore()} · sameDocument=${navigation.isSameDocument()}",
