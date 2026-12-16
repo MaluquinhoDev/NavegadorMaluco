@@ -61,6 +61,7 @@ import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.UUID
@@ -2382,6 +2383,16 @@ class MainActivity : ComponentActivity() {
         setupExtensions(view)
         setupSeuImpostoViewportOverlay(view)
         setupSeuImpostoFocusBridge(view)
+        // API nativa informa início, cada redirect HTTP real e conclusão/commit.
+        // O fallback WebViewClient continua ativo em motores sem esse recurso.
+        val nativeNavigationTracking = NavigationDiagnostics.install(view) { event, url ->
+            recordAddressDiagnostic(event, url, view)
+        }
+        recordAddressDiagnostic(
+            if (nativeNavigationTracking) "Diagnóstico nativo disponível"
+            else "Diagnóstico nativo indisponível; usando callbacks WebViewClient",
+            view.url, view
+        )
         return view
     }
 
