@@ -41,7 +41,7 @@ kotlin { jvmToolchain(17) }
 dependencies {
     implementation("com.google.guava:guava:33.4.8-android")
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
-    implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.webkit:webkit:1.16.0")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.documentfile:documentfile:1.0.1")

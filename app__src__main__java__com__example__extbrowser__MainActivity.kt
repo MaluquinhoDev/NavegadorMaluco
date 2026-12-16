@@ -61,6 +61,7 @@ import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.UUID
@@ -100,6 +101,114 @@ class MainActivity : ComponentActivity() {
         val parentTabId: String? = null, val pendingNavigationUrl: String? = null,
         val pendingNavigationReason: String? = null, val pendingNavigationMethod: String = "GET")
     private val parkedTabs = mutableListOf<ParkedTab>()
+    // Protege a navegação explícita contra callbacks atrasados e novas navegações inesperadas.
+    private val explicitAddressTargets = WeakHashMap<WebView, Pair<String, String>>()
+    private val explicitAddressRecoveryAttempts = WeakHashMap<WebView, Int>()
+    private val explicitAddressNavigationGeneration = WeakHashMap<WebView, Long>()
+
+    private fun recoverExplicitAddressNavigation(
+        view: WebView,
+        expected: Pair<String, String>,
+        reason: String
+    ) {
+        val attempts = explicitAddressRecoveryAttempts[view] ?: 0
+        if (attempts >= 2) {
+            view.stopLoading()
+            recordAddressDiagnostic("Navegação obsoleta interrompida · limite de recuperação · $reason",
+                expected.second, view)
+            return
+        }
+        explicitAddressRecoveryAttempts[view] = attempts + 1
+        val generation = explicitAddressNavigationGeneration[view] ?: return
+        recordAddressDiagnostic("Carga anterior interrompida · recuperação=${attempts + 1} · $reason",
+            expected.second, view)
+        view.stopLoading()
+        view.post {
+            if (explicitAddressTargets[view] != expected ||
+                explicitAddressNavigationGeneration[view] != generation) return@post
+            recordAddressDiagnostic("Destino digitado restaurado após callback/carga obsoleta",
+                expected.second, view)
+            view.loadUrl(expected.second)
+        }
+    }
+
+    private fun siteDisplayPreferenceHost(url: String?): String? {
+        val host = websiteHost(url) ?: return null
+        return when {
+            host.startsWith("www.") -> host.removePrefix("www.")
+            host.startsWith("m.") -> host.removePrefix("m.")
+            else -> host
+        }
+    }
+
+    private fun isAllowedExplicitAddressNavigation(expectedUrl: String?, candidateUrl: String?): Boolean {
+        val expectedHost = websiteHost(expectedUrl) ?: return false
+        val candidateHost = websiteHost(candidateUrl) ?: return false
+        return candidateHost == expectedHost || candidateHost.endsWith(".$expectedHost") ||
+            expectedHost.endsWith(".$candidateHost")
+    }
+    // Diagnóstico local da barra: registra apenas categoria e host, nunca a URL completa.
+    private val addressDiagnosticEvents = ArrayDeque<String>()
+    private var addressDiagnosticStartedAt = SystemClock.elapsedRealtime()
+    private fun addressDiagnosticHost(raw: String?): String =
+        runCatching { Uri.parse(raw).host?.lowercase(java.util.Locale.ROOT) }
+            .getOrNull()?.take(120) ?: "(sem host)"
+    private fun recordAddressDiagnostic(stage: String, raw: String? = null, sourceView: WebView? = null) {
+        val resolved = raw?.let { resolveAddress(it) }
+        val host = addressDiagnosticHost(resolved ?: raw)
+        val tabId = sourceView?.let { view -> tabs.firstOrNull { it.view === view }?.id?.take(8) } ?: "sem-aba"
+        val entry = "+${(SystemClock.elapsedRealtime() - addressDiagnosticStartedAt).coerceAtLeast(0)}ms · aba=$tabId · $stage · $host"
+        synchronized(addressDiagnosticEvents) {
+            if (addressDiagnosticEvents.size >= 100) addressDiagnosticEvents.removeFirst()
+            addressDiagnosticEvents.addLast(entry)
+        }
+        android.util.Log.i("AddressDiag", entry)
+    }
+    private fun loadUrlTracked(targetView: WebView, targetUrl: String, reason: String) {
+        recordAddressDiagnostic("loadUrl interno · origem=$reason", targetUrl, targetView)
+        targetView.loadUrl(targetUrl)
+    }
+    private fun addressDiagnosticReport(): String {
+        val current = webView.url
+        val typed = urlBar.text?.toString().orEmpty()
+        val engine = WebView.getCurrentWebViewPackage()
+        val activeTab = tabs.getOrNull(activeIndex)
+        val events = synchronized(addressDiagnosticEvents) { addressDiagnosticEvents.toList() }
+        return buildString {
+            appendLine("Navegador Maluco · diagnóstico da barra de endereços")
+            appendLine("Android: ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
+            appendLine("WebView: ${engine?.packageName ?: "indisponível"} · ${engine?.versionName ?: "versão desconhecida"}")
+            appendLine("Aba ativa: ${activeIndex + 1}/${tabs.size} · ID ${activeTab?.id?.take(8) ?: "indisponível"}")
+            appendLine("Host exibido na barra: ${addressDiagnosticHost(typed)}")
+            appendLine("Host real do WebView: ${addressDiagnosticHost(current)}")
+            appendLine("Host salvo na aba: ${addressDiagnosticHost(activeTab?.url)}")
+            appendLine("Carregando: ${webView.progress in 1..99} · progresso ${webView.progress}%")
+            appendLine("Voltar: ${webView.canGoBack()} · Avançar: ${webView.canGoForward()}")
+            appendLine("JavaScript: ${webView.settings.javaScriptEnabled} · DOM Storage: ${webView.settings.domStorageEnabled}")
+            appendLine("Eventos registrados: ${events.size}")
+            if (events.isEmpty()) appendLine("- Nenhum evento registrado nesta sessão")
+            else events.forEach { appendLine("- $it") }
+            appendLine("Privacidade: sem URLs completas, caminhos, consultas, fragmentos, cookies, tokens ou conteúdo de páginas.")
+        }
+    }
+    private fun showAddressBarDiagnostics() {
+        val report = addressDiagnosticReport()
+        AlertDialog.Builder(this)
+            .setTitle("Diagnóstico · barra de endereços")
+            .setMessage(report)
+            .setPositiveButton("Copiar relatório") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Diagnóstico da barra", addressDiagnosticReport()))
+                Toast.makeText(this, "Relatório técnico copiado", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Limpar eventos") { _, _ ->
+                synchronized(addressDiagnosticEvents) { addressDiagnosticEvents.clear() }
+                addressDiagnosticStartedAt = SystemClock.elapsedRealtime()
+                recordAddressDiagnostic("Monitor reiniciado", webView.url)
+                Toast.makeText(this, "Eventos de diagnóstico limpos", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Fechar", null).show()
+    }
     private val pinnedTabIds = mutableSetOf<String>()
     private var translationManager: TranslationManager? = null
     private var translationRequestView: WebView? = null
@@ -275,6 +384,13 @@ class MainActivity : ComponentActivity() {
     /** Histórico de navegação privado e limitado; nunca promete restaurar DOM, senha ou reprodução. */
     private fun saveTabNavigation(tab: Tab) {
         runCatching {
+            // Durante uma navegação explícita, não persistir o histórico antigo da WebView.
+            val explicitTarget = explicitAddressTargets[tab.view]?.second
+            if (!explicitTarget.isNullOrBlank() && tab.view.url != explicitTarget) {
+                deleteTabNavigation(tab.id)
+                recordAddressDiagnostic("Histórico antigo descartado durante navegação explícita", explicitTarget)
+                return@runCatching
+            }
             val state = Bundle()
             if (tab.view.saveState(state) == null) return@runCatching
             val parcel = Parcel.obtain()
@@ -295,7 +411,22 @@ class MainActivity : ComponentActivity() {
             val bytes = file.readBytes()
             parcel.unmarshall(bytes, 0, bytes.size)
             parcel.setDataPosition(0)
-            tab.view.restoreState(parcel.readBundle(javaClass.classLoader) ?: return@runCatching false) != null
+            val restored = tab.view.restoreState(
+                parcel.readBundle(javaClass.classLoader) ?: return@runCatching false
+            ) != null
+            if (restored) {
+                val restoredHost = websiteHost(tab.view.url)
+                val expectedHost = websiteHost(tab.url)
+                if (restoredHost != null && expectedHost != null && restoredHost != expectedHost) {
+                    // O snapshot não pertence ao endereço persistido para esta aba.
+                    tab.view.stopLoading()
+                    tab.view.clearHistory()
+                    loadUrlTracked(tab.view, tab.url, "restauracao-aba")
+                    recordAddressDiagnostic("Snapshot incompatível descartado", tab.url)
+                    return@runCatching false
+                }
+            }
+            restored
         } finally { parcel.recycle() }
     }.getOrDefault(false)
 
@@ -446,9 +577,14 @@ class MainActivity : ComponentActivity() {
 
     private fun siteDisplayMode(url: String?): String {
         val host = websiteHost(url) ?: return "mobile"
-        val stored = getSharedPreferences("site_display_modes", MODE_PRIVATE)
-            .getString(host, "mobile") ?: "mobile"
-        // Migra automaticamente a preferência híbrida antiga para Equilibrado.
+        val preferenceHost = siteDisplayPreferenceHost(url) ?: host
+        val prefs = getSharedPreferences("site_display_modes", MODE_PRIVATE)
+        // www e m compartilham a preferência do domínio principal; preserva configurações antigas.
+        val stored = prefs.getString(preferenceHost, null)
+            ?: prefs.getString(host, "mobile") ?: "mobile"
+        if (preferenceHost != host && !prefs.contains(preferenceHost) && prefs.contains(host)) {
+            prefs.edit().putString(preferenceHost, stored).apply()
+        }
         return if (stored == "hybrid") "balanced" else stored
     }
 
@@ -574,8 +710,9 @@ class MainActivity : ComponentActivity() {
                 dialog.dismiss()
                 val chosen = modes[index]
                 if (chosen != siteDisplayMode(currentUrl)) {
+                    val preferenceHost = siteDisplayPreferenceHost(currentUrl) ?: host
                     getSharedPreferences("site_display_modes", MODE_PRIVATE).edit()
-                        .putString(host, chosen).apply()
+                        .putString(preferenceHost, chosen).apply()
                     configureSiteDisplay(webView, currentUrl)
                     webView.reload()
                     updateInstagramOverlay()
@@ -1172,8 +1309,15 @@ class MainActivity : ComponentActivity() {
             background = uiShape(uiInputSurface(), 14, true)
             imeOptions = EditorInfo.IME_ACTION_GO
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setOnEditorActionListener { _, id, _ ->
-                if (id == EditorInfo.IME_ACTION_GO) { navigate(text.toString()); true } else false
+            setOnEditorActionListener { field, id, event ->
+                val enterKey = event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER &&
+                    event.action == android.view.KeyEvent.ACTION_UP
+                if (id == EditorInfo.IME_ACTION_GO || id == EditorInfo.IME_ACTION_DONE ||
+                    id == EditorInfo.IME_ACTION_SEARCH || enterKey) {
+                    recordAddressDiagnostic("Tecla de navegação recebida · ação=$id · enter=$enterKey", field.text?.toString())
+                    navigate(field.text?.toString().orEmpty())
+                    true
+                } else false
             }
         }
         tabsButton = uiAction("Abas").apply { setOnClickListener { showTabs() } }
@@ -1545,7 +1689,21 @@ class MainActivity : ComponentActivity() {
         WebView.setWebContentsDebuggingEnabled((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
         view.webViewClient = object : WebViewClient() {
             override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
+                recordAddressDiagnostic("onPageStarted", url, v)
                 if (inspectPopupNavigation(v, url)) return
+                val expectedAddress = explicitAddressTargets[v]
+                if (expectedAddress != null) {
+                    if (expectedAddress.first.isNotBlank() && url == expectedAddress.first) {
+                        // Não basta ignorar a notificação: a carga antiga ainda pode assumir
+                        // o WebView depois do novo loadUrl(). Interrompe-a e restaura o alvo.
+                        recoverExplicitAddressNavigation(v, expectedAddress, "callback da URL anterior")
+                        return
+                    }
+                    if (!isAllowedExplicitAddressNavigation(expectedAddress.second, url)) {
+                        recoverExplicitAddressNavigation(v, expectedAddress, "documento fora do destino")
+                        return
+                    }
+                }
                 applyTurboNetworkPolicy(v, url)
                 if (url.startsWith("http://") || url.startsWith("https://"))
                     attentionBlockedSources.remove(v)
@@ -1586,6 +1744,14 @@ class MainActivity : ComponentActivity() {
                 if (v === webView) { updateFavorite(); updateInstagramOverlay() }
             }
             override fun onPageFinished(v: WebView, url: String) {
+                recordAddressDiagnostic("onPageFinished", url, v)
+                val expectedAddress = explicitAddressTargets[v]
+                if (expectedAddress != null && expectedAddress.first.isNotBlank() &&
+                    expectedAddress.first != expectedAddress.second && url == expectedAddress.first) {
+                    // Não atualiza o estado da aba com uma conclusão da navegação substituída.
+                    recordAddressDiagnostic("Conclusão obsoleta ignorada", url, v)
+                    return
+                }
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
                     v.evaluateJavascript(videoSpeedBootstrapScript(), null)
                 applyVideoSpeedToWebView(v)
@@ -1832,6 +1998,15 @@ class MainActivity : ComponentActivity() {
                     else attentionBlockedSources[v] ?: url
                 if (attentionBlockedSources[v] == null && !isNonReplayableRequest) t.title = v.title ?: url
                 t.url = shownUrl
+                val expectedAddressAtFinish = explicitAddressTargets[v]
+                if (expectedAddressAtFinish != null &&
+                    isAllowedExplicitAddressNavigation(expectedAddressAtFinish.second, url) &&
+                    v.url == url) {
+                    explicitAddressTargets.remove(v)
+                    explicitAddressRecoveryAttempts.remove(v)
+                    explicitAddressNavigationGeneration.remove(v)
+                    recordAddressDiagnostic("Destino explícito concluído · controle liberado", url, v)
+                }
                 if (v === webView) { updateFavorite(); persistTabs() }
                 else if (pendingCleared) persistTabs()
                 scanDeclaredMedia(v)
@@ -1854,6 +2029,42 @@ class MainActivity : ComponentActivity() {
             override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
                 val target = request.url
                 if (request.isForMainFrame) {
+                    // Distingue navegação iniciada pela página, redirecionamento HTTP e gesto do usuário.
+                    // A API não chama este callback para loadUrl() iniciado pelo próprio aplicativo.
+                    recordAddressDiagnostic(
+                        "Solicitação de página · redirect=${request.isRedirect} · gesto=${request.hasGesture()} · método=${request.method}",
+                        target.toString(), v
+                    )
+                    val explicitNavigation = explicitAddressTargets[v]
+                    val explicitTarget = explicitNavigation?.second
+                    val sameSiteHost = isAllowedExplicitAddressNavigation(
+                        explicitTarget, target.toString()
+                    )
+                    val previousHost = websiteHost(explicitNavigation?.first)
+                    val candidateHost = websiteHost(target.toString())
+                    // Bloqueia apenas a página anterior reaparecendo sem gesto. Outros
+                    // destinos externos podem ser redirecionamentos legítimos (OAuth etc.).
+                    val isPreviousPageReturning = explicitNavigation != null &&
+                        !request.hasGesture() && !sameSiteHost &&
+                        previousHost != null && previousHost == candidateHost
+                    if (isPreviousPageReturning) {
+                        recordAddressDiagnostic(
+                            "Navegação da página anterior bloqueada · destino explícito preservado",
+                            target.toString(), v
+                        )
+                        return true
+                    }
+                    if (explicitNavigation != null &&
+                        (request.hasGesture() || (!sameSiteHost && !isPreviousPageReturning))) {
+                        explicitAddressTargets.remove(v)
+                        explicitAddressRecoveryAttempts.remove(v)
+                        explicitAddressNavigationGeneration.remove(v)
+                        recordAddressDiagnostic(
+                            if (request.hasGesture()) "Proteção encerrada por navegação do usuário"
+                            else "Redirecionamento externo legítimo aceito",
+                            target.toString(), v
+                        )
+                    }
                     val (before, after) = applyLoginCookiePolicy(v, target.toString())
                     if (before != after)
                         recordGoogleLoginAudit("Política antes da navegação: $before → $after", target.toString(), v)
@@ -1867,8 +2078,9 @@ class MainActivity : ComponentActivity() {
                         target.toString(), v)
                     recordGoogleLoginTransition(v, target.toString(),
                         if (redirect) "redirecionamento HTTP" else "navegação solicitada")
-                    // Aplica a preferência do domínio de destino antes da requisição principal.
-                    configureSiteDisplay(v, target.toString())
+                    // Mantém a identidade do navegador estável durante a cadeia de redirects
+                    // iniciada pela barra (ex.: youtube.com -> www -> m).
+                    if (explicitNavigation == null) configureSiteDisplay(v, target.toString())
                 }
                 if (target.scheme == "extbrowser") {
                     if (v === webView) handleBreakAction(target)
@@ -1939,6 +2151,9 @@ class MainActivity : ComponentActivity() {
             }
             override fun onReceivedHttpError(v: WebView, request: WebResourceRequest,
                                              errorResponse: WebResourceResponse) {
+                if (request.isForMainFrame) {
+                    recordAddressDiagnostic("Erro HTTP · status=${errorResponse.statusCode}", request.url.toString())
+                }
                 recordGoogleLoginAudit("HTTP ${errorResponse.statusCode} · " +
                     (if (request.isForMainFrame) "documento principal" else "subrecurso"),
                     request.url.toString(), v)
@@ -1985,6 +2200,9 @@ class MainActivity : ComponentActivity() {
             }
             override fun onReceivedError(v: WebView, request: WebResourceRequest,
                                          error: WebResourceError) {
+                if (request.isForMainFrame) {
+                    recordAddressDiagnostic("Erro de rede · código=${error.errorCode}", request.url.toString())
+                }
                 recordGoogleLoginAudit("Erro de rede ${error.errorCode} · " +
                     (if (request.isForMainFrame) "documento principal" else "subrecurso"),
                     request.url.toString(), v)
@@ -1996,7 +2214,17 @@ class MainActivity : ComponentActivity() {
             override fun onRenderProcessGone(v: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
                 val index = tabs.indexOfFirst { it.view === v }
                 val old = tabs.getOrNull(index)
-                val address = old?.let { attentionBlockedSources[v] ?: v.url ?: it.url } ?: HOME
+                // A navegação digitada tem precedência sobre URL/estado antigo da WebView.
+                val address = explicitAddressTargets[v]?.second
+                    ?: attentionBlockedSources[v]
+                    ?: old?.takeIf { it.pendingNavigationMethod == "GET" }?.pendingNavigationUrl
+                    ?: old?.url
+                    ?: v.url
+                    ?: HOME
+                recordAddressDiagnostic(
+                    "Renderizador encerrado · crash=${detail.didCrash()} · destino recuperado",
+                    address
+                )
                 (v.parent as? android.view.ViewGroup)?.removeView(v)
                 pendingPopups.remove(v)
                 popupReviews.remove(v)
@@ -2010,7 +2238,13 @@ class MainActivity : ComponentActivity() {
                 if (old != null) {
                     val replacement = old.copy(view = createWebView(old.profile), url = address)
                     tabs[index] = replacement
-                    restoreTabNavigation(replacement)
+                    // Não restaurar snapshot da WebView que acabou de falhar: ele pode
+                    // conter o documento anterior à navegação explícita. showActive()
+                    // carrega o endereço autoritativo da aba na WebView recém-criada.
+                    deleteTabNavigation(replacement.id)
+                    explicitAddressTargets.remove(v)
+                    explicitAddressRecoveryAttempts.remove(v)
+                    recordAddressDiagnostic("WebView recriada sem restaurar snapshot", address)
                     if (index == activeIndex) showActive() else persistTabs()
                 }
                 Toast.makeText(this@MainActivity,
@@ -2149,6 +2383,16 @@ class MainActivity : ComponentActivity() {
         setupExtensions(view)
         setupSeuImpostoViewportOverlay(view)
         setupSeuImpostoFocusBridge(view)
+        // API nativa informa início, cada redirect HTTP real e conclusão/commit.
+        // O fallback WebViewClient continua ativo em motores sem esse recurso.
+        val nativeNavigationTracking = NavigationDiagnostics.install(view) { event, url ->
+            recordAddressDiagnostic(event, url, view)
+        }
+        recordAddressDiagnostic(
+            if (nativeNavigationTracking) "Diagnóstico nativo disponível"
+            else "Diagnóstico nativo indisponível; usando callbacks WebViewClient",
+            view.url, view
+        )
         return view
     }
 
@@ -2359,7 +2603,8 @@ class MainActivity : ComponentActivity() {
                     val fallback = intent.getStringExtra("browser_fallback_url")
                     val fallbackUri = fallback?.let { Uri.parse(it) }
                     if (fallbackUri?.scheme == "https" || fallbackUri?.scheme == "http") {
-                        webView.loadUrl(fallback!!)
+                        recordAddressDiagnostic("loadUrl interno · fallback de intent", fallback)
+                        loadUrlTracked(webView, fallback!!, "fallback-intent")
                     } else {
                         Toast.makeText(this, "Aplicativo necessário não instalado", Toast.LENGTH_SHORT).show()
                     }
@@ -2415,7 +2660,11 @@ class MainActivity : ComponentActivity() {
             applyLoginCookiePolicy(newView, targetUrl)
             recordGoogleLoginAppNavigation(newView, targetUrl,
                 if (retryUrl != null) "retomada de navegação pendente" else "reativação de aba")
-            newView.loadUrl(targetUrl)
+            recordAddressDiagnostic(
+                if (retryUrl != null) "loadUrl interno · retomada pendente" else "loadUrl interno · reativação de aba",
+                targetUrl
+            )
+            loadUrlTracked(newView, targetUrl, if (retryUrl != null) "retomada-pendente" else "reativacao-aba")
         }
         urlBar.setText(activeTab.pendingNavigationUrl ?: attentionBlockedSources[newView] ?: newView.url ?: activeTab.url)
         tabs[activeIndex].lastUsed = SystemClock.elapsedRealtime()
@@ -2571,7 +2820,8 @@ class MainActivity : ComponentActivity() {
         if (index !in tabs.indices || index == activeIndex) return
         val tab = tabs.removeAt(index)
         saveTabNavigation(tab)
-        val address = if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
+        val address = explicitAddressTargets[tab.view]?.second
+            ?: if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
             else tab.pendingNavigationUrl?.takeIf { tab.pendingNavigationMethod == "GET" }
                 ?: attentionBlockedSources[tab.view] ?: tab.view.url ?: tab.url
         if (address.startsWith("http://") || address.startsWith("https://")) {
@@ -3212,7 +3462,7 @@ class MainActivity : ComponentActivity() {
                 val target = request.url
                 if (target.scheme == "http" || target.scheme == "https") {
                     dialog.dismiss()
-                    sourceView.loadUrl(target.toString())
+                    loadUrlTracked(sourceView, target.toString(), "link-modo-leitura")
                 }
                 return true
             }
@@ -4355,6 +4605,7 @@ class MainActivity : ComponentActivity() {
     private fun showDiagnosticsMenu() {
         showActionHub("Diagnósticos e testes", "Ferramentas avançadas de investigação", listOf(
             MenuAction("Reprodução", "YouTube e Music", "Extração, PO Token e HTTP") { showYouTubeTestPanel() },
+            MenuAction("Navegação", "Barra de endereços", "Entrada, resolução, carregamento e erros") { showAddressBarDiagnostics() },
             MenuAction("Reprodução", "Mídia HTML5", "Fontes e manifestos") { showMediaDiagnosticsMenu() },
             MenuAction("Compatibilidade", "Seu Imposto", "Foco, chat e rede") { showSeuImpostoToolsMenu() },
             MenuAction("Compatibilidade", "Teclado isolado", "Executar teste HTML local") { openIsolatedKeyboardTest() },
@@ -7301,7 +7552,8 @@ class MainActivity : ComponentActivity() {
         if (!loaded) return
         val entries = org.json.JSONArray()
         tabs.forEach { tab ->
-            val url = if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
+            val url = explicitAddressTargets[tab.view]?.second
+                ?: if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
                 else tab.pendingNavigationUrl?.takeIf { tab.pendingNavigationMethod == "GET" }
                     ?: attentionBlockedSources[tab.view] ?: tab.view.url ?: tab.url
             entries.put(org.json.JSONObject().put("url", url)
@@ -7323,7 +7575,8 @@ class MainActivity : ComponentActivity() {
         }
         getSharedPreferences("tabs", MODE_PRIVATE).edit()
             .putString("urls", tabs.joinToString("\n") { tab ->
-                if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
+                explicitAddressTargets[tab.view]?.second
+                    ?: if (tab.pendingNavigationUrl != null && tab.pendingNavigationMethod != "GET") tab.url
                 else tab.pendingNavigationUrl?.takeIf { tab.pendingNavigationMethod == "GET" }
                     ?: attentionBlockedSources[tab.view] ?: tab.view.url ?: tab.url
             })
@@ -7332,20 +7585,62 @@ class MainActivity : ComponentActivity() {
             .putInt("active", activeIndex).apply()
     }
 
-    private fun navigate(input: String) {
-        val t = input.trim()
-        if (t.isBlank()) return
-        val url = when {
-            t.startsWith("http://") || t.startsWith("https://") -> t
-            t.contains(".") && !t.contains(" ") -> "https://$t"
-            else -> "https://duckduckgo.com/?q=" + Uri.encode(t)
+    private fun resolveAddress(input: String): String? {
+        val value = input.trim()
+        if (value.isEmpty()) return null
+        val parsed = Uri.parse(value)
+        val scheme = parsed.scheme?.lowercase(java.util.Locale.ROOT)
+        if ((scheme == "http" || scheme == "https") && !parsed.host.isNullOrBlank()) return value
+        val hasWhitespace = value.any { it.isWhitespace() }
+        val looksLikeHost = !hasWhitespace && (value.contains(".") ||
+            value.startsWith("localhost", ignoreCase = true))
+        if (looksLikeHost) {
+            val candidate = "https://$value"
+            if (!Uri.parse(candidate).host.isNullOrBlank()) return candidate
         }
-        configureSiteDisplay(webView, url)
-        applyLoginCookiePolicy(webView, url)
-        recordGoogleLoginAppNavigation(webView, url, "barra de endereços ou comando")
-        webView.loadUrl(url)
+        return "https://duckduckgo.com/?q=" + Uri.encode(value)
+    }
+
+    private fun navigate(input: String) {
+        recordAddressDiagnostic("Comando de navegação recebido", input, webView)
+        val url = resolveAddress(input) ?: run {
+            recordAddressDiagnostic("Entrada vazia ou não resolvida")
+            return
+        }
+        val targetView = webView
+        recordAddressDiagnostic("Destino resolvido", url, targetView)
+        val targetTab = tabs.getOrNull(activeIndex) ?: return
+        val previousUrl = targetView.url?.takeIf {
+            it.startsWith("https://") || it.startsWith("http://")
+        } ?: targetTab.url
+
+        // Registra o destino antes de interromper o carregamento anterior: callbacks
+        // já enfileirados da Wikipedia/outra página não podem restaurar a URL antiga.
+        explicitAddressNavigationGeneration[targetView] =
+            (explicitAddressNavigationGeneration[targetView] ?: 0L) + 1L
+        explicitAddressTargets[targetView] = previousUrl to url
+        explicitAddressRecoveryAttempts[targetView] = 0
+        targetView.stopLoading()
+        targetTab.pendingNavigationUrl = null
+        targetTab.pendingNavigationReason = null
+        targetTab.pendingNavigationMethod = "GET"
+        synchronized(pendingNonGetNavigation) { pendingNonGetNavigation.remove(targetView) }
+        attentionBlockedSources.remove(targetView)
+        servedBlockUrl = null
+        lastBlockMs = 0L
+        targetTab.url = url
+        urlBar.setText(url)
+        configureSiteDisplay(targetView, url)
+        applyLoginCookiePolicy(targetView, url)
+        recordGoogleLoginAppNavigation(targetView, url, "barra de endereços ou comando")
+        recordAddressDiagnostic(
+            "loadUrl explícito enviado · geração=${explicitAddressNavigationGeneration[targetView]}",
+            url, targetView
+        )
+        targetView.loadUrl(url)
         updateInstagramOverlay()
         urlBar.clearFocus()
+        persistTabs()
     }
 
     private fun htmlResponse(html: String) = WebResourceResponse("text/html", "utf-8", 200, "OK", emptyMap(), ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
@@ -7380,16 +7675,16 @@ class MainActivity : ComponentActivity() {
         when (u.host) {
             "resgatar" -> {
                 if (Attention.verdictForSite(id)?.reason == "O limite diário foi atingido." &&
-                    AttentionRewards.redeem(id, 5)) webView.loadUrl(returnUrl)
-                else Attention.verdictForSite(id)?.let { loadBlock(it) } ?: webView.loadUrl(returnUrl)
+                    AttentionRewards.redeem(id, 5)) loadUrlTracked(webView, returnUrl, "atencao-resgate")
+                else Attention.verdictForSite(id)?.let { loadBlock(it) } ?: loadUrlTracked(webView, returnUrl, "atencao-retorno")
             }
             "dispensar" -> {
                 Attention.requestDismiss(id)
-                Attention.verdictForSite(id)?.let { loadBlock(it) } ?: webView.loadUrl(returnUrl)
+                Attention.verdictForSite(id)?.let { loadBlock(it) } ?: loadUrlTracked(webView, returnUrl, "atencao-retorno")
             }
             "confirmar" -> {
-                if (Attention.confirmDismiss(id)) webView.loadUrl(returnUrl)
-                else Attention.verdictForSite(id)?.let { loadBlock(it) } ?: webView.loadUrl(returnUrl)
+                if (Attention.confirmDismiss(id)) loadUrlTracked(webView, returnUrl, "atencao-retorno")
+                else Attention.verdictForSite(id)?.let { loadBlock(it) } ?: loadUrlTracked(webView, returnUrl, "atencao-retorno")
             }
         }
     }
