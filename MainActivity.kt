@@ -456,12 +456,11 @@ class MainActivity : ComponentActivity() {
     private fun showLibrary() {
         val audioLabel = "Áudio em segundo plano: " + (if (backgroundAudioEnabled) "ligado" else "desligado")
         AlertDialog.Builder(this).setTitle("Biblioteca")
-            .setItems(arrayOf("Favoritos", "Histórico", audioLabel, "Leitor de documentos")) { _, which ->
+            .setItems(arrayOf("Favoritos", "Histórico", audioLabel)) { _, which ->
                 when (which) {
                     0 -> showSavedPages(true)
                     1 -> showSavedPages(false)
                     2 -> toggleBackgroundAudio()
-                    3 -> startActivity(Intent(this, DocumentReaderActivity::class.java))
                 }
             }.show()
     }
