@@ -1,0 +1,90 @@
+name: YouTube Focus diagnostics
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app__src__main__assets__extensions__youtube-focus__**"
+      - "app__src__main__java__com__example__extbrowser__YoutubeFocusActivity.kt"
+      - "app__src__main__java__com__example__extbrowser__MainActivity.kt"
+      - "app__src__main__java__com__example__extbrowser__ExtensionManager.kt"
+      - ".github/workflows/youtube-focus-validation.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "app__src__main__assets__extensions__youtube-focus__**"
+      - "app__src__main__java__com__example__extbrowser__YoutubeFocusActivity.kt"
+      - "app__src__main__java__com__example__extbrowser__MainActivity.kt"
+      - "app__src__main__java__com__example__extbrowser__ExtensionManager.kt"
+      - ".github/workflows/youtube-focus-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-youtube-focus:
+    name: Validate YouTube Focus integration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Recreate Android project paths
+        run: bash setup.sh
+
+      - name: Validate manifest and JavaScript syntax
+        run: |
+          node -e "JSON.parse(require('node:fs').readFileSync('app/src/main/assets/extensions/youtube-focus/manifest.json', 'utf8')); console.log('manifest.json: valid')"
+          node --check app/src/main/assets/extensions/youtube-focus/content.js
+
+      - name: Verify extension registration and Android integration
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+
+          const root = 'app/src/main';
+          const manifest = JSON.parse(fs.readFileSync(
+            root + '/assets/extensions/youtube-focus/manifest.json', 'utf8'
+          ));
+          const scripts = (manifest.content_scripts || []).flatMap(item => item.js || []);
+          const matches = (manifest.content_scripts || []).flatMap(item => item.matches || []);
+          assert(scripts.includes('content.js'), 'manifest must register content.js');
+          assert(matches.some(x => x.includes('youtube.com')), 'manifest must match YouTube');
+          assert(matches.some(x => x.includes('m.youtube.com') || x.includes('youtube.com/*')),
+            'manifest must cover mobile YouTube URLs');
+
+          const activity = fs.readFileSync(
+            root + '/java/com/example/extbrowser/YoutubeFocusActivity.kt', 'utf8'
+          );
+          const main = fs.readFileSync(
+            root + '/java/com/example/extbrowser/MainActivity.kt', 'utf8'
+          );
+          const manager = fs.readFileSync(
+            root + '/java/com/example/extbrowser/ExtensionManager.kt', 'utf8'
+          );
+          const script = fs.readFileSync(
+            root + '/assets/extensions/youtube-focus/content.js', 'utf8'
+          );
+
+          assert(activity.includes('hide_youtube_shorts'),
+            'Android settings must expose the Shorts control');
+          assert(activity.includes('hide_homepage_feed'),
+            'Android settings must expose the homepage feed control');
+          assert(main.includes('YoutubeFocusActivity'),
+            'main browser must link to YouTube Focus');
+          assert(manager.includes('youtube-focus'),
+            'extension manager must know the bundled YouTube Focus extension');
+          assert(script.includes('hide_youtube_shorts'),
+            'content script must implement the Shorts setting');
+          assert(script.includes('hide_recommended'),
+            'content script must implement recommendation filtering');
+
+          console.log('YouTube Focus manifest, controls, script and Android integration: OK');
+          NODE
