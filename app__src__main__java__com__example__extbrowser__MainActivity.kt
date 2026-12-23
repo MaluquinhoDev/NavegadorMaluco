@@ -2003,7 +2003,8 @@ class MainActivity : ComponentActivity() {
                 t.url = shownUrl
                 val expectedAddressAtFinish = explicitAddressTargets[v]
                 if (expectedAddressAtFinish != null &&
-                    isAllowedExplicitAddressNavigation(expectedAddressAtFinish.second, url) &&
+                    (isAllowedExplicitAddressNavigation(expectedAddressAtFinish.second, url) ||
+                        explicitAddressAcceptedRedirects[v] == url) &&
                     v.url == url) {
                     explicitAddressTargets.remove(v)
                     explicitAddressAcceptedRedirects.remove(v)
