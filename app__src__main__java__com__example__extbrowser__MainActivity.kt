@@ -3345,6 +3345,9 @@ class MainActivity : ComponentActivity() {
         showActionHub("Navegador Maluco", "Navegação e recursos do navegador", listOf(
             MenuAction("Navegar", "Constelações", "Encontrar, proteger e organizar abas") { showTabs() },
             MenuAction("Navegar", "Biblioteca", "Favoritos e histórico pesquisáveis") { showLibrary() },
+            MenuAction("Navegar", "Leitor de documentos", "Abrir PDF, EPUB, DOCX, planilhas, textos e imagens armazenados no aparelho") {
+                startActivity(Intent(this, DocumentReaderActivity::class.java))
+            },
             MenuAction("Página", if (translatedViews[webView] == true) "Restaurar texto original" else "Traduzir página",
                 "Traduzir o conteúdo para português no próprio aparelho") { translateCurrentPage() },
             MenuAction("Página", "Modo de leitura",
