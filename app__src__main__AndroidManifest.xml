@@ -36,6 +36,10 @@
             android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode" />
         <activity
+            android:name=".DocumentReaderActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
             android:name=".ExtensionsActivity"
             android:exported="false" />
         <activity
