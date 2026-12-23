@@ -18,6 +18,7 @@ Executar em build debug, limpando os eventos do relatório antes de cada cenári
 |---|---|---|
 | Domínio simples | Digitar `youtube.com` | A barra e o WebView terminam no YouTube; redirects para `www`/ `m` aparecem na mesma navegação. |
 | Mudança de domínio | Abrir DuckDuckGo e depois digitar `youtube.com` | A navegação anterior não reassume o WebView. |
+| Redirect legítimo ao host anterior | Digitar um domínio que responda com HTTP 301/302 para o site anteriormente aberto | O redirect é aceito como destino final, a barra/aba refletem o host final e a proteção é liberada. |
 | Histórico anterior | Abrir Wikipedia, iniciar carga lenta e digitar YouTube | Callbacks antigos não substituem o destino digitado. |
 | Link interno | Abrir YouTube e tocar em link interno | Navegação iniciada pela página é identificada como tal e não é bloqueada pela proteção da barra. |
 | Redirect HTTP | Usar endpoint de teste 301/302 | Cada destino intermediário observado é registrado e o destino final é coerente. |
@@ -34,4 +35,4 @@ Para uma navegação simples, ao final devem coincidir o host da barra, o host d
 
 ## Limites
 
-O listener de navegação fornece eventos do frame principal; não substitui inspeção de sub-recursos. A matriz é um roteiro de testes manuais, não uma suíte automatizada nem prova de comportamento em aparelho. A compilação do APK valida integração de código, não todos os cenários de navegação.
+O listener de navegação fornece eventos do frame principal; não substitui inspeção de sub-recursos. A matriz é um roteiro de testes manuais, não uma suíte automatizada nem prova de comportamento em aparelho. O caso de redirect HTTP para o host anterior foi tratado separadamente da detecção de callbacks obsoletos; redirects sem confirmação do WebView continuam sujeitos à proteção contra retorno de carga antiga. A compilação do APK valida integração de código, não todos os cenários de navegação.
