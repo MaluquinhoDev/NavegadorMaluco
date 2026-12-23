@@ -103,6 +103,8 @@ class MainActivity : ComponentActivity() {
     private val parkedTabs = mutableListOf<ParkedTab>()
     // Protege a navegação explícita contra callbacks atrasados e novas navegações inesperadas.
     private val explicitAddressTargets = WeakHashMap<WebView, Pair<String, String>>()
+    // HTTP redirect confirmado para a URL anterior pode ser um destino final legítimo.
+    private val explicitAddressAcceptedRedirects = WeakHashMap<WebView, String>()
     private val explicitAddressRecoveryAttempts = WeakHashMap<WebView, Int>()
     private val explicitAddressNavigationGeneration = WeakHashMap<WebView, Long>()
 
@@ -1693,9 +1695,9 @@ class MainActivity : ComponentActivity() {
                 if (inspectPopupNavigation(v, url)) return
                 val expectedAddress = explicitAddressTargets[v]
                 if (expectedAddress != null) {
-                    if (expectedAddress.first.isNotBlank() && url == expectedAddress.first) {
-                        // Não basta ignorar a notificação: a carga antiga ainda pode assumir
-                        // o WebView depois do novo loadUrl(). Interrompe-a e restaura o alvo.
+                    if (expectedAddress.first.isNotBlank() && url == expectedAddress.first &&
+                        explicitAddressAcceptedRedirects[v] != url) {
+                        // Uma URL anterior só é aceita quando há confirmação de redirect HTTP.
                         recoverExplicitAddressNavigation(v, expectedAddress, "callback da URL anterior")
                         return
                     }
@@ -1747,7 +1749,8 @@ class MainActivity : ComponentActivity() {
                 recordAddressDiagnostic("onPageFinished", url, v)
                 val expectedAddress = explicitAddressTargets[v]
                 if (expectedAddress != null && expectedAddress.first.isNotBlank() &&
-                    expectedAddress.first != expectedAddress.second && url == expectedAddress.first) {
+                    expectedAddress.first != expectedAddress.second && url == expectedAddress.first &&
+                    explicitAddressAcceptedRedirects[v] != url) {
                     // Não atualiza o estado da aba com uma conclusão da navegação substituída.
                     recordAddressDiagnostic("Conclusão obsoleta ignorada", url, v)
                     return
@@ -2003,6 +2006,7 @@ class MainActivity : ComponentActivity() {
                     isAllowedExplicitAddressNavigation(expectedAddressAtFinish.second, url) &&
                     v.url == url) {
                     explicitAddressTargets.remove(v)
+                    explicitAddressAcceptedRedirects.remove(v)
                     explicitAddressRecoveryAttempts.remove(v)
                     explicitAddressNavigationGeneration.remove(v)
                     recordAddressDiagnostic("Destino explícito concluído · controle liberado", url, v)
@@ -2047,7 +2051,14 @@ class MainActivity : ComponentActivity() {
                     val isPreviousPageReturning = explicitNavigation != null &&
                         !request.hasGesture() && !sameSiteHost &&
                         previousHost != null && previousHost == candidateHost
-                    if (isPreviousPageReturning) {
+                    if (isPreviousPageReturning && request.isRedirect) {
+                        // HTTP 301/302/307/308 pode legitimamente retornar ao host anterior.
+                        explicitAddressAcceptedRedirects[v] = target.toString()
+                        recordAddressDiagnostic(
+                            "Redirect HTTP para o host anterior aceito como destino final",
+                            target.toString(), v
+                        )
+                    } else if (isPreviousPageReturning) {
                         recordAddressDiagnostic(
                             "Navegação da página anterior bloqueada · destino explícito preservado",
                             target.toString(), v
@@ -2057,6 +2068,7 @@ class MainActivity : ComponentActivity() {
                     if (explicitNavigation != null &&
                         (request.hasGesture() || (!sameSiteHost && !isPreviousPageReturning))) {
                         explicitAddressTargets.remove(v)
+                        explicitAddressAcceptedRedirects.remove(v)
                         explicitAddressRecoveryAttempts.remove(v)
                         explicitAddressNavigationGeneration.remove(v)
                         recordAddressDiagnostic(
@@ -2243,6 +2255,7 @@ class MainActivity : ComponentActivity() {
                     // carrega o endereço autoritativo da aba na WebView recém-criada.
                     deleteTabNavigation(replacement.id)
                     explicitAddressTargets.remove(v)
+                    explicitAddressAcceptedRedirects.remove(v)
                     explicitAddressRecoveryAttempts.remove(v)
                     recordAddressDiagnostic("WebView recriada sem restaurar snapshot", address)
                     if (index == activeIndex) showActive() else persistTabs()
@@ -7619,6 +7632,7 @@ class MainActivity : ComponentActivity() {
         explicitAddressNavigationGeneration[targetView] =
             (explicitAddressNavigationGeneration[targetView] ?: 0L) + 1L
         explicitAddressTargets[targetView] = previousUrl to url
+        explicitAddressAcceptedRedirects.remove(targetView)
         explicitAddressRecoveryAttempts[targetView] = 0
         targetView.stopLoading()
         targetTab.pendingNavigationUrl = null
