@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Leitor de documentos</title>
+<style>
+:root{font-family:system-ui,sans-serif;color-scheme:light dark}*{box-sizing:border-box}
+body{margin:0;background:#101318;color:#f2f4f8}header{position:sticky;top:0;z-index:5;background:#171c24;padding:12px;box-shadow:0 2px 12px #0005}
+h1{font-size:18px;margin:0 0 10px}.toolbar{display:flex;gap:8px;flex-wrap:wrap}
+button,.pick{border:0;border-radius:10px;padding:10px 13px;background:#303b4b;color:white;font-size:14px}
+.pick{background:#2563eb}button:disabled{opacity:.4}#status{font-size:12px;color:#b9c3d2;margin-top:8px}
+main{padding:12px;max-width:900px;margin:auto}#content{background:#fff;color:#222;border-radius:10px;min-height:65vh;padding:16px;overflow:auto}
+#content.pdf{padding:8px;background:#525963;text-align:center}canvas{max-width:100%;height:auto;margin:0 auto 12px;display:block;background:white}
+#content img{max-width:100%;height:auto}#content pre{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.65 ui-monospace,monospace}
+#content article{font:17px/1.75 Georgia,serif;max-width:72ch;margin:auto;color:#222}#content article img{max-width:100%}
+#content table{border-collapse:collapse;display:block;overflow:auto;max-width:100%}td,th{border:1px solid #bbb;padding:6px}
+#content h1,#content h2,#content h3{color:#172033}#content a{color:#175ac7}
+#content .empty{color:#596579;text-align:center;padding:15vh 10px}
+.reader-controls{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;margin:10px 0}
+@media(prefers-color-scheme:dark){#content article{color:#222}}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs" type="module"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/epub.js/0.3.93/epub.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.9.0/mammoth.browser.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.2.6/purify.min.js"></script>
+</head>
+<body>
+<header><h1>Leitor de documentos</h1><div class="toolbar">
+<label class="pick" for="file">Abrir arquivo</label><input id="file" type="file" hidden accept=".pdf,.epub,.txt,.md,.markdown,.html,.htm,.csv,.docx,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.gif">
+<button id="prev" disabled>‹ Anterior</button><button id="next" disabled>Próxima ›</button>
+<button id="zoomOut" disabled>A−</button><button id="zoomIn" disabled>A+</button>
+</div><div id="status">PDF · EPUB · DOCX · XLSX · TXT · Markdown · HTML · CSV · imagens</div></header>
+<main><section id="content"><div class="empty">Os arquivos são abertos localmente no aparelho. Nenhum documento é enviado para um servidor.</div></section><div id="controls" class="reader-controls"></div></main>
+<script type="module">
+import * as pdfjsLib from 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs';
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs';
+const $=id=>document.getElementById(id), content=$('content'), status=$('status');
+let pdf=null,page=1,scale=1.15,epubBook=null,epubRendition=null;
+function reset(){content.className='';content.innerHTML='';$('controls').innerHTML='';pdf=null;epubBook=null;epubRendition=null;page=1;scale=1.15;['prev','next','zoomIn','zoomOut'].forEach(id=>$(id).disabled=true)}
+function safe(html){return DOMPurify.sanitize(html,{USE_PROFILES:{html:true}})}
+function controls(){ $('prev').disabled=!pdf||page<=1;$('next').disabled=!pdf||page>=pdf.numPages;$('zoomIn').disabled=!pdf;$('zoomOut').disabled=!pdf}
+async function renderPdf(){status.textContent='PDF · página '+page+' de '+pdf.numPages;content.className='pdf';content.innerHTML='';const p=await pdf.getPage(page);const viewport=p.getViewport({scale});const canvas=document.createElement('canvas');const ctx=canvas.getContext('2d');const ratio=Math.min(devicePixelRatio||1,2);canvas.width=Math.floor(viewport.width*ratio);canvas.height=Math.floor(viewport.height*ratio);canvas.style.width=viewport.width+'px';canvas.style.maxWidth='100%';canvas.style.height='auto';await p.render({canvasContext:ctx,viewport,transform:ratio!==1?[ratio,0,0,ratio,0,0]:null}).promise;content.append(canvas);controls()}
+$('prev').onclick=()=>{if(pdf&&page>1){page--;renderPdf()}};$('next').onclick=()=>{if(pdf&&page<pdf.numPages){page++;renderPdf()}};$('zoomIn').onclick=()=>{scale=Math.min(2.5,scale+.15);renderPdf()};$('zoomOut').onclick=()=>{scale=Math.max(.55,scale-.15);renderPdf()};
+$('file').addEventListener('change',async e=>{const file=e.target.files?.[0];if(!file)return;reset();status.textContent='Abrindo '+file.name+'…';const ext=file.name.split('.').pop().toLowerCase();try{
+if(ext==='pdf'){const bytes=new Uint8Array(await file.arrayBuffer());pdf=await pdfjsLib.getDocument({data:bytes}).promise;status.textContent='PDF · '+pdf.numPages+' páginas';await renderPdf()}
+else if(ext==='epub'){if(!window.ePub)throw Error('Biblioteca EPUB não carregou.');epubBook=window.ePub(await file.arrayBuffer());epubRendition=epubBook.renderTo(content,{width:'100%',height:'75vh',flow:'scrolled'});await epubRendition.display();status.textContent='EPUB · '+file.name}
+else if(ext==='docx'){if(!window.mammoth)throw Error('Biblioteca DOCX não carregou.');const result=await mammoth.convertToHtml({arrayBuffer:await file.arrayBuffer()});content.innerHTML='<article>'+safe(result.value)+'</article>';status.textContent='DOCX · '+file.name+(result.messages.length?' · alguns elementos foram simplificados':'')}
+else if(ext==='xlsx'||ext==='xls'){if(!window.XLSX)throw Error('Biblioteca de planilhas não carregou.');const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});const sel=document.createElement('select');sel.style.cssText='max-width:100%;padding:8px;margin-bottom:10px';function showSheet(name){content.innerHTML=safe(XLSX.utils.sheet_to_html(wb.Sheets[name]));}wb.SheetNames.forEach(n=>{const o=document.createElement('option');o.value=n;o.textContent=n;sel.append(o)});sel.onchange=()=>showSheet(sel.value);$('controls').append(sel);showSheet(wb.SheetNames[0]);status.textContent='Planilha · '+file.name+' · '+wb.SheetNames.length+' abas'}
+else if(ext==='png'||ext==='jpg'||ext==='jpeg'||ext==='webp'||ext==='gif'){const img=document.createElement('img');img.alt=file.name;img.src=URL.createObjectURL(file);content.append(img);status.textContent='Imagem · '+file.name}
+else if(ext==='html'||ext==='htm'){const raw=await file.text();content.innerHTML='<article>'+safe(raw)+'</article>';status.textContent='HTML · scripts e formulários foram removidos por segurança'}
+else if(ext==='md'||ext==='markdown'){if(!window.marked)throw Error('Biblioteca Markdown não carregou.');content.innerHTML='<article>'+safe(marked.parse(await file.text()))+'</article>';status.textContent='Markdown · '+file.name}
+else if(ext==='csv'){const text=await file.text();const rows=text.split(/\r?\n/).filter(Boolean).map(line=>line.split(/[;,\t]/));const table=document.createElement('table');rows.forEach((r,i)=>{const tr=document.createElement('tr');r.forEach(cell=>{const td=document.createElement(i===0?'th':'td');td.textContent=cell;tr.append(td)});table.append(tr)});content.append(table);status.textContent='CSV · '+rows.length+' linhas'}
+else {content.innerHTML='<article><pre></pre></article>';content.querySelector('pre').textContent=await file.text();status.textContent='Texto · '+file.name}
+}catch(err){content.textContent='Não foi possível abrir o arquivo: '+(err?.message||err);status.textContent='Falha ao abrir'}e.target.value=''});
+</script></body></html>
