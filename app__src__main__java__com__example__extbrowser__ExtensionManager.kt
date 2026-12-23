@@ -53,14 +53,51 @@ class ExtensionManager(private val context: Context) {
         prefs.edit().putStringSet("disabled", s).apply()
     }
 
-    /** Copia cada extensão de assets/extensions uma única vez (se você remover, ela não volta). */
+    /**
+     * Instala extensões internas ausentes e atualiza YouTube Focus quando a versão
+     * empacotada muda. Uma remoção explícita pelo usuário é respeitada.
+     */
     fun seedFromAssets() {
         root.mkdirs()
         val seeded = (prefs.getStringSet("seeded", emptySet()) ?: emptySet()).toMutableSet()
+        val removed = (prefs.getStringSet("removed", emptySet()) ?: emptySet()).toMutableSet()
         for (name in context.assets.list("extensions") ?: emptyArray()) {
-            if (name in seeded) continue
+            if (name in removed) continue
             val dest = File(root, name)
-            if (!dest.exists()) copyAsset("extensions/$name", dest)
+            if (!dest.exists()) {
+                copyAsset("extensions/$name", dest)
+                seeded.add(name)
+                continue
+            }
+
+            // Extensões importadas pelo usuário não são sobrescritas.
+            if (name == "youtube-focus") {
+                val bundledVersion = runCatching {
+                    context.assets.open("extensions/$name/manifest.json").bufferedReader().use {
+                        JSONObject(it.readText()).optString("version")
+                    }
+                }.getOrDefault("")
+                val installedVersion = runCatching {
+                    JSONObject(File(dest, "manifest.json").readText()).optString("version")
+                }.getOrDefault("")
+                if (bundledVersion.isNotBlank() && bundledVersion != installedVersion) {
+                    val staged = File(context.cacheDir, "youtube-focus-assets-stage")
+                    val backup = File(context.cacheDir, "youtube-focus-assets-backup")
+                    staged.deleteRecursively()
+                    backup.deleteRecursively()
+                    copyAsset("extensions/$name", staged)
+                    parse(staged) // valida manifest e arquivos antes de substituir
+                    if (dest.renameTo(backup)) {
+                        if (staged.renameTo(dest)) backup.deleteRecursively()
+                        else {
+                            backup.renameTo(dest)
+                            error("Não foi possível atualizar a extensão YouTube Focus")
+                        }
+                    } else {
+                        error("Não foi possível preparar a atualização do YouTube Focus")
+                    }
+                }
+            }
             seeded.add(name)
         }
         prefs.edit().putStringSet("seeded", seeded).apply()
@@ -111,6 +148,9 @@ class ExtensionManager(private val context: Context) {
         d.deleteRecursively()
         context.deleteSharedPreferences("ext_$id")
         setEnabled(id, true)
+        val removed = (prefs.getStringSet("removed", emptySet()) ?: emptySet()).toMutableSet()
+        removed.add(id)
+        prefs.edit().putStringSet("removed", removed).apply()
     }
 
     // ---------- Importação ----------
@@ -174,6 +214,9 @@ class ExtensionManager(private val context: Context) {
         root.mkdirs()
         if (dest.exists()) dest.deleteRecursively()
         if (!src.renameTo(dest)) src.copyRecursively(dest, overwrite = true)
+        val removed = (prefs.getStringSet("removed", emptySet()) ?: emptySet()).toMutableSet()
+        removed.remove(id)
+        prefs.edit().putStringSet("removed", removed).apply()
         return id
     }
 
