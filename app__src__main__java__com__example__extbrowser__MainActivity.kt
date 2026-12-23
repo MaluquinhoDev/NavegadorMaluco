@@ -1701,7 +1701,8 @@ class MainActivity : ComponentActivity() {
                         recoverExplicitAddressNavigation(v, expectedAddress, "callback da URL anterior")
                         return
                     }
-                    if (!isAllowedExplicitAddressNavigation(expectedAddress.second, url)) {
+                    if (!isAllowedExplicitAddressNavigation(expectedAddress.second, url) &&
+                        explicitAddressAcceptedRedirects[v] != url) {
                         recoverExplicitAddressNavigation(v, expectedAddress, "documento fora do destino")
                         return
                     }
@@ -2045,13 +2046,10 @@ class MainActivity : ComponentActivity() {
                     val sameSiteHost = isAllowedExplicitAddressNavigation(
                         explicitTarget, target.toString()
                     )
-                    val previousHost = websiteHost(explicitNavigation?.first)
-                    val candidateHost = websiteHost(target.toString())
-                    // Bloqueia apenas a página anterior reaparecendo sem gesto. Outros
-                    // destinos externos podem ser redirecionamentos legítimos (OAuth etc.).
+                    // Reconhece o host anterior incluindo variações www/m e subdomínios.
                     val isPreviousPageReturning = explicitNavigation != null &&
                         !request.hasGesture() && !sameSiteHost &&
-                        previousHost != null && previousHost == candidateHost
+                        isAllowedExplicitAddressNavigation(explicitNavigation.first, target.toString())
                     if (isPreviousPageReturning && request.isRedirect) {
                         // HTTP 301/302/307/308 pode legitimamente retornar ao host anterior.
                         explicitAddressAcceptedRedirects[v] = target.toString()
