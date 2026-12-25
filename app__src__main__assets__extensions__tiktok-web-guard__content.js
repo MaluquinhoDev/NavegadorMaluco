@@ -23,7 +23,7 @@
     'com.ss.android.ugc.trill'
   ];
 
-  var CTA_TEXT = /open\s+(the\s+)?(tiktok\s+)?app|open\s+tiktok|download\s+(the\s+)?app|get\s+(the\s+)?app|continue\s+in\s+app|watch\s+in\s+app|use\s+(the\s+)?app|abrir\s+(o\s+)?(tiktok|aplicativo|app)|baixar\s+(o\s+)?(tiktok|aplicativo|app)|continuar\s+no\s+app/i;
+  var CTA_TEXT = /open\s+(the\s+)?(tiktok\s+)?app|open\s+tiktok|download\s+(the\s+)?(app|tiktok)|install\s+(the\s+)?(app|tiktok)|get\s+(the\s+)?app|continue\s+in\s+app|watch\s+in\s+app|use\s+(the\s+)?app|abrir\s+(o\s+)?(tiktok|aplicativo|app)|baixar\s+(o\s+)?(tiktok|aplicativo|app)|instalar\s+(o\s+)?(tiktok|aplicativo|app)|continuar\s+no\s+app/i;
 
   function isTikTokAppUrl(raw) {
     if (!raw) return false;
@@ -39,6 +39,9 @@
         return intent.indexOf('snssdk') >= 0 ||
           APP_PACKAGES.some(function (pkg) { return intent.indexOf(pkg) >= 0; });
       }
+
+      if (scheme === 'market:' &&
+          APP_PACKAGES.indexOf(url.searchParams.get('id')) >= 0) return true;
 
       if (host === 'snssdk1233.onelink.me') return true;
 
