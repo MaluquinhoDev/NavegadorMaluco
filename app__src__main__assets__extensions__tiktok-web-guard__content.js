@@ -234,7 +234,8 @@
     style.textContent = [
       'a[data-nm-tiktok-app-link="1"]{display:none!important}',
       '[data-e2e*="open-app"],[data-e2e*="download-app"],',
-      '[data-e2e*="app-download"],[class*="DownloadApp"],',
+      '[data-e2e*="app-download"],[data-e2e*="get-app"],',
+      '[class*="ButtonGetAppText"],[class*="DownloadApp"],',
       '[class*="downloadApp"],[class*="OpenApp"],[class*="openApp"]',
       '{display:none!important;visibility:hidden!important;pointer-events:none!important}'
     ].join('');
