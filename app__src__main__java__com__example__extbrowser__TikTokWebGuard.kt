@@ -26,7 +26,7 @@ internal object TikTokWebGuard {
     }
 
     private fun isTikTokPackage(value: String?): Boolean =
-        value?.lowercase(Locale.ROOT) in appPackages
+        value?.lowercase(Locale.ROOT)?.let { it in appPackages } == true
 
     /**
      * Retorna uma categoria curta para diagnóstico, ou null para permitir.
