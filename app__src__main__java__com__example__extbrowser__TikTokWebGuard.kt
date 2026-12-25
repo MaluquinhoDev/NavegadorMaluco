@@ -44,6 +44,10 @@ internal object TikTokWebGuard {
             return "deep link do aplicativo"
         }
 
+        if (scheme == "market" && isTikTokPackage(target.getQueryParameter("id"))) {
+            return "URI da Play Store do TikTok"
+        }
+
         if (scheme == "intent" &&
             (raw.contains("snssdk") || appPackages.any { raw.contains(it) })) {
             return "intent de abertura/instalação do TikTok"
