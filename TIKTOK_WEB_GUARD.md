@@ -61,7 +61,7 @@ no WebView instalado e na versão atual do site.
 
 ## For You Scroll Guard (v1.1.0)
 
-A proteção de rolagem é restrita à rota For You do TikTok Web (/ e /foryou). Ela não usa listeners que chamam preventDefault() e não transforma o feed em um carrossel próprio.
+A proteção de rolagem é ativa nas páginas TikTok e aplica reparos somente na rota For You (/ e /foryou), inclusive após navegação SPA. Ela não usa listeners que chamam preventDefault() e não transforma o feed em um carrossel próprio.
 
 ### Diagnóstico coletado
 

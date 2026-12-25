@@ -1,6 +1,6 @@
 {
   "name": "TikTok Web Guard",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Bloqueia handoff para o aplicativo e diagnostica/repara bloqueios de rolagem vertical do For You.",
   "content_scripts": [
     {

@@ -271,7 +271,7 @@
   }
 
   (function installForYouScrollGuard() {
-    if (!/^\/(?:foryou\/?)?$/.test(location.pathname)) return;
+    function isForYouPath() { return /^\/(?:foryou\/?)?$/.test(location.pathname); }
     if (window.__nmTikTokScrollGuard) return;
 
     var stats = {
@@ -368,7 +368,7 @@
     }
 
     function repair() {
-      if (modalVisible()) return;
+      if (!isForYouPath() || modalVisible()) return;
       var list = candidates(), changed = [];
       list.forEach(function (m) {
         if (!(isFeedNode(m.el) || isRoot(m.el))) return;
@@ -424,7 +424,7 @@
     }
 
     function tryRecovery(gesture) {
-      if (!gesture || !gesture.prevented || Math.abs(gesture.deltaY) < 85 ||
+      if (!isForYouPath() || !gesture || !gesture.prevented || Math.abs(gesture.deltaY) < 85 ||
           isInteractive(gesture.target) || modalVisible()) return;
       var scroller = bestScroller();
       if (!scroller) {
@@ -522,7 +522,7 @@
     function snapshot() {
       var list = candidates();
       return {
-        installed: stats.installed, version: stats.version, pageKind: 'tiktok-foryou',
+        installed: stats.installed, version: stats.version, pageKind: isForYouPath() ? 'tiktok-foryou' : 'other-tiktok-page',
         viewport: { width: innerWidth, height: innerHeight },
         input: {
           touchStarts: stats.touchStarts, touchMoves: stats.touchMoves,
