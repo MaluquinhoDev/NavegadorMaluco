@@ -151,7 +151,6 @@ class MainActivity : ComponentActivity() {
     }
     // Diagnóstico local da barra: registra apenas categoria e host, nunca a URL completa.
     private val addressDiagnosticEvents = ArrayDeque<String>()
-    private var tiktokInstallRedirectsBlocked = 0
     private val tiktokScrollStatsLock = Any()
     private var tiktokNativeTouchDown = 0
     private var tiktokNativeTouchMove = 0
