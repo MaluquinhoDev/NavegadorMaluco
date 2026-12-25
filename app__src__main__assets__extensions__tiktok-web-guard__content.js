@@ -168,10 +168,21 @@
 
   function handleClick(event) {
     var anchor = findAnchor(event.target);
-    if (!anchor) return;
-    if (isTikTokAppUrl(anchor.href)) {
+    if (anchor && isTikTokAppUrl(anchor.href)) {
       stopEvent(event);
       hidePromptFor(anchor);
+      return;
+    }
+
+    var control = event.target && event.target.closest
+      ? event.target.closest('button,[role="button"]') : null;
+    if (control && CTA_TEXT.test(controlLabel(control))) {
+      var dialog = control.closest &&
+        control.closest('[role="dialog"],[aria-modal="true"],dialog,[class*="Modal"],[class*="modal"]');
+      if (dialog || isOverlay(control.parentElement)) {
+        stopEvent(event);
+        hidePromptFor(control);
+      }
     }
   }
 
@@ -212,28 +223,39 @@
     };
   } catch (_) {}
 
-  var style = document.createElement('style');
-  style.id = '__nmTikTokWebGuardStyle';
-  style.textContent = [
-    'a[data-nm-tiktok-app-link="1"]{display:none!important}',
-    '[data-e2e*="open-app"],[data-e2e*="download-app"],',
-    '[data-e2e*="app-download"],[class*="DownloadApp"],',
-    '[class*="downloadApp"],[class*="OpenApp"],[class*="openApp"]',
-    '{display:none!important;visibility:hidden!important;pointer-events:none!important}'
-  ].join('');
-  (document.documentElement || document).appendChild(style);
+  function installStyle() {
+    if (!document.documentElement ||
+        document.getElementById('__nmTikTokWebGuardStyle')) return;
+    var style = document.createElement('style');
+    style.id = '__nmTikTokWebGuardStyle';
+    style.textContent = [
+      'a[data-nm-tiktok-app-link="1"]{display:none!important}',
+      '[data-e2e*="open-app"],[data-e2e*="download-app"],',
+      '[data-e2e*="app-download"],[class*="DownloadApp"],',
+      '[class*="downloadApp"],[class*="OpenApp"],[class*="openApp"]',
+      '{display:none!important;visibility:hidden!important;pointer-events:none!important}'
+    ].join('');
+    document.documentElement.appendChild(style);
+  }
 
   function observe() {
     if (!document.documentElement) return false;
+    installStyle();
     inspect(document.documentElement);
     var observer = new MutationObserver(function (records) {
       records.forEach(function (record) {
+        if (record.type === 'attributes' && record.target) inspect(record.target);
         record.addedNodes.forEach(function (node) {
           if (node.nodeType === 1) inspect(node);
         });
       });
     });
-    observer.observe(document.documentElement, { childList: true, subtree: true });
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['href', 'aria-label', 'title', 'data-e2e']
+    });
     return true;
   }
 
