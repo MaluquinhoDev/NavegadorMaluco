@@ -377,7 +377,7 @@
           m.el.style.setProperty('-webkit-overflow-scrolling', 'touch', 'important');
           changed.push(m.tag + ':overflow-y');
         }
-        if (m.touchAction === 'none') {
+        if (m.touchAction === 'none' || m.touchAction === 'pan-x') {
           m.el.style.setProperty('touch-action', 'pan-y pinch-zoom', 'important');
           changed.push(m.tag + ':touch-action');
         }
@@ -457,7 +457,8 @@
       activeGesture = {
         target: event.target, startX: t.clientX, startY: t.clientY,
         lastY: t.clientY, deltaY: 0, prevented: false,
-        scrollAtStart: stats.scrollEvents
+        scrollAtStart: stats.scrollEvents,
+        preventedAtStart: stats.preventedMoves
       };
       stats.lastTarget = describeTarget(event.target);
       stats.lastOverlay = overlayAt(t.clientX, t.clientY, event.target);
@@ -490,6 +491,7 @@
         scrolledDuringGesture: stats.scrollEvents > finished.scrollAtStart
       };
       setTimeout(function () {
+        if (stats.preventedMoves > finished.preventedAtStart) finished.prevented = true;
         if (stats.scrollEvents === finished.scrollAtStart) tryRecovery(finished);
       }, 300);
     }, { capture: true, passive: true });

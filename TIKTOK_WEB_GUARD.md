@@ -77,7 +77,7 @@ O relatório não inclui URL completa, texto da página, atributos arbitrários,
 ### Recuperação conservadora
 
 1. Procura o contêiner do For You com área rolável real.
-2. Corrige overflow-y:hidden/clip e touch-action:none somente em contêineres reconhecidos do feed ou no elemento raiz, somente quando há conteúdo vertical excedente e não há diálogo modal aberto.
+2. Corrige overflow-y:hidden/clip e touch-action:none/pan-x ou pan-x somente em contêineres reconhecidos do feed ou no elemento raiz, somente quando há conteúdo vertical excedente e não há diálogo modal aberto.
 3. Se um swipe vertical foi cancelado e nenhum scroll ocorreu, tenta um scrollBy nativo de aproximadamente 78% da altura do contêiner.
 4. Mantém scroll-snap e a física nativa do WebView. Não altera gestos horizontais, cliques, controles, reprodução ou navegação.
 
