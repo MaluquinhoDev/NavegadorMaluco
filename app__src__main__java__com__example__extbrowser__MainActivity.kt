@@ -188,6 +188,7 @@ class MainActivity : ComponentActivity() {
             appendLine("Voltar: ${webView.canGoBack()} · Avançar: ${webView.canGoForward()}")
             appendLine("JavaScript: ${webView.settings.javaScriptEnabled} · DOM Storage: ${webView.settings.domStorageEnabled}")
             appendLine("Eventos registrados: ${events.size}")
+            appendLine("TikTok App Guard: ativo · bloqueios nesta sessão=$tiktokInstallRedirectsBlocked")
             if (events.isEmpty()) appendLine("- Nenhum evento registrado nesta sessão")
             else events.forEach { appendLine("- $it") }
             appendLine("Privacidade: sem URLs completas, caminhos, consultas, fragmentos, cookies, tokens ou conteúdo de páginas.")
@@ -488,6 +489,7 @@ class MainActivity : ComponentActivity() {
     private data class PopupReview(val sourceHost: String?, val mode: String)
     private val popupReviews = mutableMapOf<WebView, PopupReview>()
     private var popupsAutomaticallyClosed = 0
+    private var tiktokInstallRedirectsBlocked = 0
 
     private fun popupMode(url: String?): String {
         val host = websiteHost(url) ?: return "automatic"
@@ -2034,6 +2036,35 @@ class MainActivity : ComponentActivity() {
             }
             override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
                 val target = request.url
+                if (request.isForMainFrame) {
+                    val sourceTab = tabs.firstOrNull { it.view === v }
+                    val parentUrl = sourceTab?.parentTabId?.let { parentId ->
+                        tabs.firstOrNull { it.id == parentId }?.let { parent ->
+                            parent.view.url ?: parent.url
+                        } ?: parkedTabs.firstOrNull { it.id == parentId }?.url
+                    }
+                    val reason = TikTokWebGuard.blockReason(
+                        listOf(v.url, sourceTab?.url, parentUrl),
+                        target.toString()
+                    )
+                    if (reason != null) {
+                        tiktokInstallRedirectsBlocked++
+                        recordAddressDiagnostic(
+                            "TikTok App Guard · navegação bloqueada · $reason",
+                            target.toString(), v
+                        )
+                        // Se a tentativa ocorreu em uma aba auxiliar criada pelo TikTok,
+                        // fecha somente essa janela e mantém a aba original no For You.
+                        if (sourceTab?.parentTabId != null) {
+                            handler.post {
+                                val popupIndex = tabs.indexOfFirst { it.view === v }
+                                if (popupIndex >= 0 && !isFinishing && !isDestroyed)
+                                    closeTab(popupIndex)
+                            }
+                        }
+                        return true
+                    }
+                }
                 if (request.isForMainFrame) {
                     // Distingue navegação iniciada pela página, redirecionamento HTTP e gesto do usuário.
                     // A API não chama este callback para loadUrl() iniciado pelo próprio aplicativo.

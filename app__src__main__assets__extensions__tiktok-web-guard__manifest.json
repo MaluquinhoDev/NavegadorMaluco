@@ -1,0 +1,16 @@
+{
+  "name": "TikTok Web Guard",
+  "version": "1.0.0",
+  "description": "Oculta convites para abrir/instalar o app e bloqueia links de handoff do TikTok.",
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.tiktok.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}
