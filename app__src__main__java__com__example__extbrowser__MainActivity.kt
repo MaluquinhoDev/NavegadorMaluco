@@ -151,6 +151,23 @@ class MainActivity : ComponentActivity() {
     }
     // Diagnóstico local da barra: registra apenas categoria e host, nunca a URL completa.
     private val addressDiagnosticEvents = ArrayDeque<String>()
+    private var tiktokInstallRedirectsBlocked = 0
+    private val tiktokScrollStatsLock = Any()
+    private var tiktokNativeTouchDown = 0
+    private var tiktokNativeTouchMove = 0
+    private var tiktokNativeTouchUp = 0
+    private var tiktokNativeTouchCancel = 0
+    private var tiktokNativeScrollChanges = 0
+    private var tiktokLastNativeTouchAction = "nenhum"
+
+    private fun isTikTokWebView(view: WebView): Boolean =
+        TikTokWebGuard.isTikTokHost(websiteHost(view.url))
+
+    private fun tiktokNativeScrollSnapshot(): String = synchronized(tiktokScrollStatsLock) {
+        "Android touch: DOWN=$tiktokNativeTouchDown MOVE=$tiktokNativeTouchMove " +
+            "UP=$tiktokNativeTouchUp CANCEL=$tiktokNativeTouchCancel · " +
+            "WebView scroll changes=$tiktokNativeScrollChanges · último=$tiktokLastNativeTouchAction"
+    }
     private var addressDiagnosticStartedAt = SystemClock.elapsedRealtime()
     private fun addressDiagnosticHost(raw: String?): String =
         runCatching { Uri.parse(raw).host?.lowercase(java.util.Locale.ROOT) }
@@ -189,6 +206,8 @@ class MainActivity : ComponentActivity() {
             appendLine("JavaScript: ${webView.settings.javaScriptEnabled} · DOM Storage: ${webView.settings.domStorageEnabled}")
             appendLine("Eventos registrados: ${events.size}")
             appendLine("TikTok App Guard: ativo · bloqueios nesta sessão=$tiktokInstallRedirectsBlocked")
+            appendLine("TikTok For You Scroll Guard: diagnóstico e reparo adaptativo")
+            appendLine(tiktokNativeScrollSnapshot())
             if (events.isEmpty()) appendLine("- Nenhum evento registrado nesta sessão")
             else events.forEach { appendLine("- $it") }
             appendLine("Privacidade: sem URLs completas, caminhos, consultas, fragmentos, cookies, tokens ou conteúdo de páginas.")
@@ -196,17 +215,46 @@ class MainActivity : ComponentActivity() {
     }
     private fun showAddressBarDiagnostics() {
         val report = addressDiagnosticReport()
+        if (!isTikTokWebView(webView)) {
+            showAddressDiagnosticsDialog(report)
+            return
+        }
+        val probe = """(function(){
+            try {
+                var guard=window.__nmTikTokScrollGuard;
+                return JSON.stringify(guard&&guard.snapshot?guard.snapshot():{installed:false});
+            } catch(e) { return JSON.stringify({installed:false,error:'snapshot_failed'}); }
+        })()"""
+        webView.evaluateJavascript(probe) { encoded ->
+            val snapshot = runCatching {
+                org.json.JSONTokener(encoded ?: "null").nextValue() as? String
+            }.getOrNull()
+            val extra = snapshot?.let { "\nTikTok For You · diagnóstico DOM:\n$it" }
+                ?: "\nTikTok For You · diagnóstico DOM indisponível"
+            showAddressDiagnosticsDialog(report + extra)
+        }
+    }
+
+    private fun showAddressDiagnosticsDialog(report: String) {
         AlertDialog.Builder(this)
-            .setTitle("Diagnóstico · barra de endereços")
+            .setTitle("Diagnóstico · barra e rolagem")
             .setMessage(report)
             .setPositiveButton("Copiar relatório") { _, _ ->
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Diagnóstico da barra", addressDiagnosticReport()))
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Diagnóstico da barra", report))
                 Toast.makeText(this, "Relatório técnico copiado", Toast.LENGTH_SHORT).show()
             }
             .setNeutralButton("Limpar eventos") { _, _ ->
                 synchronized(addressDiagnosticEvents) { addressDiagnosticEvents.clear() }
                 addressDiagnosticStartedAt = SystemClock.elapsedRealtime()
+                synchronized(tiktokScrollStatsLock) {
+                    tiktokNativeTouchDown = 0
+                    tiktokNativeTouchMove = 0
+                    tiktokNativeTouchUp = 0
+                    tiktokNativeTouchCancel = 0
+                    tiktokNativeScrollChanges = 0
+                    tiktokLastNativeTouchAction = "limpo"
+                }
                 recordAddressDiagnostic("Monitor reiniciado", webView.url)
                 Toast.makeText(this, "Eventos de diagnóstico limpos", Toast.LENGTH_SHORT).show()
             }
@@ -1679,6 +1727,25 @@ class MainActivity : ComponentActivity() {
         installVideoSpeedController(view)
         view.settings.javaScriptEnabled = true
         view.settings.domStorageEnabled = true
+        // Telemetria passiva: registra a cadeia de toque sem consumir o gesto.
+        // O listener sempre retorna false para preservar o comportamento nativo do WebView.
+        view.setOnTouchListener { _, event ->
+            if (isTikTokWebView(view)) synchronized(tiktokScrollStatsLock) {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> tiktokNativeTouchDown++
+                    MotionEvent.ACTION_MOVE -> tiktokNativeTouchMove++
+                    MotionEvent.ACTION_UP -> tiktokNativeTouchUp++
+                    MotionEvent.ACTION_CANCEL -> tiktokNativeTouchCancel++
+                }
+                tiktokLastNativeTouchAction = MotionEvent.actionToString(event.actionMasked)
+            }
+            false
+        }
+        view.setOnScrollChangeListener { _, _, _, _, _ ->
+            if (isTikTokWebView(view)) synchronized(tiktokScrollStatsLock) {
+                tiktokNativeScrollChanges++
+            }
+        }
         configureSiteDisplay(view, null)
         applyTurboNetworkPolicy(view, null)
         // Preferência de cores respeitada pela WebView quando o motor oferece suporte.

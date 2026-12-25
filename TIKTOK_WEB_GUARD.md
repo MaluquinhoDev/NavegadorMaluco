@@ -57,3 +57,39 @@ destinos conhecidos; o content script é a camada de supressão visual. Não exi
 garantia de remover um prompt cujo texto, seletor e destino sejam completamente
 opacos ou que seja desenhado dentro de um vídeo/canvas. O teste final deve ser feito
 no WebView instalado e na versão atual do site.
+
+
+## For You Scroll Guard (v1.1.0)
+
+A proteção de rolagem é restrita à rota For You do TikTok Web (/ e /foryou). Ela não usa listeners que chamam preventDefault() e não transforma o feed em um carrossel próprio.
+
+### Diagnóstico coletado
+
+- Sequência de toque recebida pelo Android WebView (DOWN/MOVE/UP/CANCEL).
+- Eventos de toque, ponteiro, roda e scroll vistos no DOM.
+- Quantidade de touchmove cancelados pela página.
+- Contêineres candidatos: altura, área rolável, overflow-y, touch-action e scrollTop.
+- Sobreposição fixa que estava sob o dedo no início do gesto.
+- Tentativas e resultado da recuperação de rolagem.
+
+O relatório não inclui URL completa, texto da página, atributos arbitrários, cookies, tokens, dados de conta ou conteúdo de vídeos.
+
+### Recuperação conservadora
+
+1. Procura o contêiner do For You com área rolável real.
+2. Corrige overflow-y:hidden/clip e touch-action:none somente em contêineres reconhecidos do feed ou no elemento raiz, somente quando há conteúdo vertical excedente e não há diálogo modal aberto.
+3. Se um swipe vertical foi cancelado e nenhum scroll ocorreu, tenta um scrollBy nativo de aproximadamente 78% da altura do contêiner.
+4. Mantém scroll-snap e a física nativa do WebView. Não altera gestos horizontais, cliques, controles, reprodução ou navegação.
+
+### Interpretação do diagnóstico
+
+- DOWN/MOVE/UP no Android, mas nenhum touch no DOM: suspeitar de overlay ou interceptação entre a View e o documento.
+- Touch no DOM, preventedMoves aumentando e scrollEvents parado: provável cancelamento de gesto pelo JavaScript da página.
+- Contêiner com overflowY=hidden/clip e scrollHeight > clientHeight: provável scroll lock CSS.
+- Contêiner com touchAction=none: provável bloqueio de pan pelo CSS.
+- Scroll DOM aumentando, mas scroll nativo do WebView parado: feed usa contêiner interno; candidates identifica o elemento.
+- Swipe registrado sem candidato com altura rolável: provável feed virtualizado ou navegação por transform; o fallback nativo não força uma rolagem falsa.
+
+### Limites
+
+O guard não consegue desfazer um bloqueio implementado exclusivamente por canvas, transformações proprietárias ou estado interno do player. Nesses casos, o relatório separa falha de entrada, bloqueio CSS, cancelamento JS e ausência de contêiner rolável, evitando hacks globais que poderiam quebrar login, player ou carrosséis.

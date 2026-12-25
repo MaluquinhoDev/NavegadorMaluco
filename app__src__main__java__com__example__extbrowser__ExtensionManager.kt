@@ -70,8 +70,9 @@ class ExtensionManager(private val context: Context) {
                 continue
             }
 
-            // Extensões importadas pelo usuário não são sobrescritas.
-            if (name == "youtube-focus") {
+            // Atualiza apenas extensões internas previamente semeadas; importações
+            // do usuário não são substituídas. A remoção explícita continua respeitada.
+            if (name == "youtube-focus" || (name == "tiktok-web-guard" && name in seeded)) {
                 val bundledVersion = runCatching {
                     context.assets.open("extensions/$name/manifest.json").bufferedReader().use {
                         JSONObject(it.readText()).optString("version")
@@ -81,20 +82,20 @@ class ExtensionManager(private val context: Context) {
                     JSONObject(File(dest, "manifest.json").readText()).optString("version")
                 }.getOrDefault("")
                 if (bundledVersion.isNotBlank() && bundledVersion != installedVersion) {
-                    val staged = File(context.cacheDir, "youtube-focus-assets-stage")
-                    val backup = File(context.cacheDir, "youtube-focus-assets-backup")
+                    val staged = File(context.cacheDir, "$name-assets-stage")
+                    val backup = File(context.cacheDir, "$name-assets-backup")
                     staged.deleteRecursively()
                     backup.deleteRecursively()
                     copyAsset("extensions/$name", staged)
-                    parse(staged) // valida manifest e arquivos antes de substituir
+                    parse(staged)
                     if (dest.renameTo(backup)) {
                         if (staged.renameTo(dest)) backup.deleteRecursively()
                         else {
                             backup.renameTo(dest)
-                            error("Não foi possível atualizar a extensão YouTube Focus")
+                            error("Não foi possível atualizar a extensão $name")
                         }
                     } else {
-                        error("Não foi possível preparar a atualização do YouTube Focus")
+                        error("Não foi possível preparar a atualização da extensão $name")
                     }
                 }
             }

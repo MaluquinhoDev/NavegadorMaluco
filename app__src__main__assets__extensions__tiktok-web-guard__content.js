@@ -269,4 +269,292 @@
     });
     rootObserver.observe(document, { childList: true, subtree: true });
   }
+
+  (function installForYouScrollGuard() {
+    if (!/^\/(?:foryou\/?)?$/.test(location.pathname)) return;
+    if (window.__nmTikTokScrollGuard) return;
+
+    var stats = {
+      version: 1, installed: true,
+      touchStarts: 0, touchMoves: 0, touchEnds: 0, touchCancels: 0,
+      preventedMoves: 0, pointerMoves: 0, wheelEvents: 0, scrollEvents: 0,
+      repairCount: 0, recoveryAttempts: 0, recoverySuccesses: 0,
+      lastScrollAt: 0, lastTouchAt: 0, lastPreventedAt: 0,
+      lastRepair: 'nenhum', lastRecovery: 'nenhum',
+      lastTarget: [], lastOverlay: null, lastGesture: null
+    };
+    window.__nmTikTokScrollGuard = { snapshot: snapshot };
+
+    var activeGesture = null;
+    var scanQueued = false;
+    var scanTimer = 0;
+
+    function isRoot(el) {
+      return el === document.documentElement || el === document.body ||
+        el === document.scrollingElement;
+    }
+    function tagName(el) { return el && el.tagName ? el.tagName.toLowerCase() : ''; }
+
+    function metrics(el) {
+      if (!el || el.nodeType !== 1) return null;
+      var cs;
+      try { cs = getComputedStyle(el); } catch (_) { return null; }
+      var rect;
+      try { rect = el.getBoundingClientRect(); } catch (_) { rect = null; }
+      return {
+        el: el, tag: tagName(el), role: el.getAttribute('role') || '',
+        e2e: (el.getAttribute('data-e2e') || '').slice(0, 48),
+        overflowY: cs.overflowY, touchAction: cs.touchAction, position: cs.position,
+        clientHeight: el.clientHeight || 0, scrollHeight: el.scrollHeight || 0,
+        scrollTop: el.scrollTop || 0,
+        width: rect ? Math.round(rect.width) : 0,
+        height: rect ? Math.round(rect.height) : 0,
+        scrollable: (el.scrollHeight - el.clientHeight) > 80
+      };
+    }
+
+    function isFeedNode(el) {
+      if (!el) return false;
+      var e2e = (el.getAttribute('data-e2e') || '').toLowerCase();
+      var cls = typeof el.className === 'string' ? el.className.toLowerCase() : '';
+      return e2e.indexOf('recommend') >= 0 || e2e.indexOf('feed') >= 0 ||
+        cls.indexOf('divvideofeed') >= 0 || cls.indexOf('video-feed') >= 0;
+    }
+
+    function modalVisible() {
+      var nodes = document.querySelectorAll('[role="dialog"],[aria-modal="true"],dialog');
+      for (var i = 0; i < Math.min(nodes.length, 12); i++) {
+        var r = nodes[i].getBoundingClientRect(), c = getComputedStyle(nodes[i]);
+        if (r.width > 0 && r.height > 0 && c.display !== 'none' &&
+            c.visibility !== 'hidden') return true;
+      }
+      return false;
+    }
+
+    function candidates() {
+      var selectors = [
+        '[data-e2e="recommend-list-item-container"]',
+        '[data-e2e*="recommend"]', '[data-e2e*="feed"]',
+        '[class*="DivVideoFeed"]', '[class*="video-feed"]', 'main'
+      ];
+      var found = [], seen = new Set();
+      function add(el) {
+        if (!el || seen.has(el) || el.nodeType !== 1) return;
+        seen.add(el);
+        var m = metrics(el);
+        if (m && m.scrollable && m.height >= innerHeight * 0.35 &&
+            m.width >= innerWidth * 0.35) found.push(m);
+      }
+      add(document.scrollingElement);
+      add(document.documentElement);
+      add(document.body);
+      selectors.forEach(function (selector) {
+        try { document.querySelectorAll(selector).forEach(add); } catch (_) {}
+      });
+      found.sort(function (a, b) {
+        function score(m) {
+          return (isFeedNode(m.el) ? 1000000 : 0) +
+            Math.min(500000, m.scrollHeight - m.clientHeight) +
+            (m.height >= innerHeight * 0.8 ? 10000 : 0);
+        }
+        return score(b) - score(a);
+      });
+      return found;
+    }
+
+    function bestScroller() {
+      var list = candidates();
+      return list.length ? list[0] : null;
+    }
+
+    function repair() {
+      if (modalVisible()) return;
+      var list = candidates(), changed = [];
+      list.forEach(function (m) {
+        if (!(isFeedNode(m.el) || isRoot(m.el))) return;
+        if (m.overflowY === 'hidden' || m.overflowY === 'clip') {
+          m.el.style.setProperty('overflow-y', 'auto', 'important');
+          m.el.style.setProperty('-webkit-overflow-scrolling', 'touch', 'important');
+          changed.push(m.tag + ':overflow-y');
+        }
+        if (m.touchAction === 'none') {
+          m.el.style.setProperty('touch-action', 'pan-y pinch-zoom', 'important');
+          changed.push(m.tag + ':touch-action');
+        }
+      });
+      if (changed.length) {
+        stats.repairCount++;
+        stats.lastRepair = changed.slice(0, 4).join(',');
+      }
+    }
+
+    function scheduleScan() {
+      if (scanQueued) return;
+      scanQueued = true;
+      requestAnimationFrame(function () { scanQueued = false; repair(); });
+    }
+
+    function describeTarget(target) {
+      var result = [], node = target;
+      for (var i = 0; node && node !== document && i < 6; i++, node = node.parentElement) {
+        var m = metrics(node);
+        if (m) result.push({
+          tag: m.tag, role: m.role, overflowY: m.overflowY,
+          touchAction: m.touchAction, position: m.position,
+          scrollable: m.scrollable, height: m.height
+        });
+      }
+      return result;
+    }
+
+    function overlayAt(x, y, target) {
+      var top = document.elementFromPoint(x, y);
+      if (!top || top === target || (target.contains && target.contains(top))) return null;
+      var m = metrics(top);
+      if (!m || m.position !== 'fixed' ||
+          innerWidth * innerHeight <= 0 ||
+          (m.width * m.height) / (innerWidth * innerHeight) < 0.55) return null;
+      return { tag: m.tag, role: m.role, width: m.width, height: m.height,
+        pointerEvents: getComputedStyle(top).pointerEvents };
+    }
+
+    function isInteractive(target) {
+      return !!(target && target.closest &&
+        target.closest('a,button,input,textarea,select,[role="button"],[contenteditable="true"]'));
+    }
+
+    function tryRecovery(gesture) {
+      if (!gesture || !gesture.prevented || Math.abs(gesture.deltaY) < 85 ||
+          isInteractive(gesture.target) || modalVisible()) return;
+      var scroller = bestScroller();
+      if (!scroller) {
+        stats.lastRecovery = 'sem contêiner vertical com área rolável';
+        return;
+      }
+      var el = scroller.el, before = el.scrollTop;
+      var amount = Math.max(320, Math.round((el.clientHeight || innerHeight) * 0.78));
+      var top = gesture.deltaY < 0 ? amount : -amount;
+      stats.recoveryAttempts++;
+      try { el.scrollBy({ top: top, behavior: 'smooth' }); }
+      catch (_) {
+        el.scrollTop = Math.max(0, Math.min(el.scrollHeight - el.clientHeight, before + top));
+      }
+      setTimeout(function () {
+        if (Math.abs(el.scrollTop - before) > 12) {
+          stats.recoverySuccesses++;
+          stats.lastRecovery = 'scroll assistido no contêiner ' + scroller.tag;
+        } else {
+          stats.lastRecovery = 'tentativa sem deslocamento; contêiner não aceitou scroll';
+        }
+      }, 420);
+    }
+
+    document.addEventListener('touchstart', function (event) {
+      if (!event.touches || !event.touches.length) return;
+      var t = event.touches[0];
+      stats.touchStarts++;
+      stats.lastTouchAt = Date.now();
+      activeGesture = {
+        target: event.target, startX: t.clientX, startY: t.clientY,
+        lastY: t.clientY, deltaY: 0, prevented: false,
+        scrollAtStart: stats.scrollEvents
+      };
+      stats.lastTarget = describeTarget(event.target);
+      stats.lastOverlay = overlayAt(t.clientX, t.clientY, event.target);
+    }, { capture: true, passive: true });
+
+    document.addEventListener('touchmove', function (event) {
+      stats.touchMoves++;
+      if (activeGesture && event.touches && event.touches.length) {
+        activeGesture.lastY = event.touches[0].clientY;
+        activeGesture.deltaY = activeGesture.lastY - activeGesture.startY;
+        var current = event;
+        setTimeout(function () {
+          if (current.defaultPrevented) {
+            stats.preventedMoves++;
+            stats.lastPreventedAt = Date.now();
+            if (activeGesture) activeGesture.prevented = true;
+          }
+        }, 0);
+      }
+    }, { capture: true, passive: true });
+
+    document.addEventListener('touchend', function () {
+      stats.touchEnds++;
+      var finished = activeGesture;
+      activeGesture = null;
+      if (!finished) return;
+      stats.lastGesture = {
+        deltaY: Math.round(finished.deltaY),
+        prevented: finished.prevented,
+        scrolledDuringGesture: stats.scrollEvents > finished.scrollAtStart
+      };
+      setTimeout(function () {
+        if (stats.scrollEvents === finished.scrollAtStart) tryRecovery(finished);
+      }, 300);
+    }, { capture: true, passive: true });
+
+    document.addEventListener('touchcancel', function () {
+      stats.touchCancels++;
+      activeGesture = null;
+    }, { capture: true, passive: true });
+    document.addEventListener('pointermove', function () {
+      stats.pointerMoves++;
+    }, { capture: true, passive: true });
+    document.addEventListener('wheel', function () {
+      stats.wheelEvents++;
+    }, { capture: true, passive: true });
+    document.addEventListener('scroll', function () {
+      stats.scrollEvents++;
+      stats.lastScrollAt = Date.now();
+    }, { capture: true, passive: true });
+
+    if (window.MutationObserver && document.documentElement) {
+      var observer = new MutationObserver(scheduleScan);
+      observer.observe(document.documentElement, {
+        childList: true, subtree: true, attributes: true,
+        attributeFilter: ['style', 'class', 'data-e2e']
+      });
+    }
+
+    function snapshot() {
+      var list = candidates();
+      return {
+        installed: stats.installed, version: stats.version, pageKind: 'tiktok-foryou',
+        viewport: { width: innerWidth, height: innerHeight },
+        input: {
+          touchStarts: stats.touchStarts, touchMoves: stats.touchMoves,
+          touchEnds: stats.touchEnds, touchCancels: stats.touchCancels,
+          preventedMoves: stats.preventedMoves, pointerMoves: stats.pointerMoves,
+          wheelEvents: stats.wheelEvents
+        },
+        scrolling: {
+          scrollEvents: stats.scrollEvents,
+          lastScrollAgoMs: stats.lastScrollAt ? Date.now() - stats.lastScrollAt : null,
+          candidates: list.slice(0, 5).map(function (m) {
+            return {
+              tag: m.tag, role: m.role, e2e: m.e2e,
+              overflowY: m.overflowY, touchAction: m.touchAction,
+              clientHeight: m.clientHeight, scrollHeight: m.scrollHeight,
+              scrollTop: Math.round(m.scrollTop), height: m.height
+            };
+          })
+        },
+        repair: { count: stats.repairCount, last: stats.lastRepair },
+        fallback: {
+          attempts: stats.recoveryAttempts, successes: stats.recoverySuccesses,
+          last: stats.lastRecovery
+        },
+        lastGesture: stats.lastGesture, lastTarget: stats.lastTarget,
+        fixedOverlayAtTouch: stats.lastOverlay,
+        privacy: 'sem URLs, texto da página, cookies, tokens ou conteúdo de vídeo'
+      };
+    }
+
+    scheduleScan();
+    scanTimer = window.setInterval(scheduleScan, 2200);
+    window.addEventListener('pagehide', function () {
+      if (scanTimer) clearInterval(scanTimer);
+    }, { once: true });
+  })();
 })();
