@@ -281,7 +281,7 @@
       repairCount: 0, recoveryAttempts: 0, recoverySuccesses: 0,
       lastScrollAt: 0, lastTouchAt: 0, lastPreventedAt: 0,
       lastRepair: 'nenhum', lastRecovery: 'nenhum',
-      lastTarget: [], lastOverlay: null, lastGesture: null
+      lastTarget: [], lastOverlay: null, lastGesture: null, lastMoveDiagnostic: null
     };
     window.__nmTikTokScrollGuard = { snapshot: snapshot };
 
@@ -305,7 +305,12 @@
       return {
         el: el, tag: tagName(el), role: el.getAttribute('role') || '',
         e2e: (el.getAttribute('data-e2e') || '').slice(0, 48),
-        overflowY: cs.overflowY, touchAction: cs.touchAction, position: cs.position,
+        overflowY: cs.overflowY, overflowX: cs.overflowX,
+        touchAction: cs.touchAction, position: cs.position,
+        overscrollBehaviorY: cs.overscrollBehaviorY,
+        pointerEvents: cs.pointerEvents, transform: cs.transform,
+        contain: cs.contain, scrollSnapType: cs.scrollSnapType,
+        userSelect: cs.userSelect,
         clientHeight: el.clientHeight || 0, scrollHeight: el.scrollHeight || 0,
         scrollTop: el.scrollTop || 0,
         width: rect ? Math.round(rect.width) : 0,
@@ -416,10 +421,23 @@
           touchAction: m.touchAction, position: m.position,
           scrollable: m.scrollable, height: m.height,
           clientHeight: m.clientHeight, scrollHeight: m.scrollHeight,
-          scrollTop: Math.round(m.scrollTop), width: m.width
+          scrollTop: Math.round(m.scrollTop), width: m.width,
+          overflowX: m.overflowX, overscrollBehaviorY: m.overscrollBehaviorY,
+          pointerEvents: m.pointerEvents, transform: m.transform,
+          contain: m.contain, scrollSnapType: m.scrollSnapType,
+          userSelect: m.userSelect
         });
       }
       return result;
+    }
+
+    function hitTestAt(x, y) {
+      var el = document.elementFromPoint(x, y);
+      if (!el) return null;
+      var m = metrics(el);
+      return m ? { tag: m.tag, role: m.role, e2e: m.e2e,
+        position: m.position, pointerEvents: m.pointerEvents,
+        overflowY: m.overflowY, touchAction: m.touchAction } : null;
     }
 
     function overlayAt(x, y, target) {
@@ -486,7 +504,28 @@
         activeGesture.lastY = event.touches[0].clientY;
         activeGesture.deltaY = activeGesture.lastY - activeGesture.startY;
         var current = event;
+        var touch = event.touches[0];
+        var point = { x: touch.clientX, y: touch.clientY };
+        var path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+        var pathSummary = [];
+        for (var pi = 0; pi < Math.min(path.length, 10); pi++) {
+          var pm = metrics(path[pi]);
+          if (pm) pathSummary.push({ tag: pm.tag, role: pm.role,
+            overflowY: pm.overflowY, touchAction: pm.touchAction,
+            scrollable: pm.scrollable, clientHeight: pm.clientHeight,
+            scrollHeight: pm.scrollHeight, scrollTop: Math.round(pm.scrollTop),
+            overscrollBehaviorY: pm.overscrollBehaviorY,
+            pointerEvents: pm.pointerEvents, transform: pm.transform,
+            contain: pm.contain, scrollSnapType: pm.scrollSnapType });
+        }
+        var hit = hitTestAt(point.x, point.y);
+        var cancelable = event.cancelable;
         setTimeout(function () {
+          stats.lastMoveDiagnostic = {
+            cancelable: cancelable, defaultPreventedAfterDispatch: current.defaultPrevented,
+            deltaY: Math.round(activeGesture ? activeGesture.deltaY : 0),
+            hitTest: hit, composedPath: pathSummary
+          };
           if (current.defaultPrevented) {
             stats.preventedMoves++;
             stats.lastPreventedAt = Date.now();
@@ -564,6 +603,7 @@
           last: stats.lastRecovery
         },
         lastGesture: stats.lastGesture, lastTarget: stats.lastTarget,
+        lastMoveDiagnostic: stats.lastMoveDiagnostic,
         fixedOverlayAtTouch: stats.lastOverlay,
         privacy: 'sem URLs, texto da página, cookies, tokens ou conteúdo de vídeo'
       };
