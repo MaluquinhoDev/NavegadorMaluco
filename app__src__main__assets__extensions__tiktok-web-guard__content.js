@@ -286,6 +286,7 @@
     window.__nmTikTokScrollGuard = { snapshot: snapshot };
 
     var activeGesture = null;
+    var lastTouchTarget = null;
     var scanQueued = false;
     var scanTimer = 0;
 
@@ -338,16 +339,22 @@
         '[class*="DivVideoFeed"]', '[class*="video-feed"]', 'main'
       ];
       var found = [], seen = new Set();
-      function add(el) {
+      function add(el, fromTouchPath) {
         if (!el || seen.has(el) || el.nodeType !== 1) return;
         seen.add(el);
         var m = metrics(el);
         if (m && m.scrollable && m.height >= innerHeight * 0.35 &&
-            m.width >= innerWidth * 0.35) found.push(m);
+            (fromTouchPath || m.width >= innerWidth * 0.35)) found.push(m);
       }
       add(document.scrollingElement);
       add(document.documentElement);
       add(document.body);
+      // O TikTok altera a estrutura do feed com frequência. Inclui os ancestrais
+      // reais do toque, mesmo quando não usam data-e2e/class conhecidos.
+      var pathNode = lastTouchTarget;
+      for (var depth = 0; pathNode && pathNode !== document && depth < 12; depth++, pathNode = pathNode.parentElement) {
+        add(pathNode, true);
+      }
       selectors.forEach(function (selector) {
         try { document.querySelectorAll(selector).forEach(add); } catch (_) {}
       });
@@ -362,7 +369,13 @@
       return found;
     }
 
-    function bestScroller() {
+    function bestScroller(target) {
+      var node = target || lastTouchTarget;
+      // Prioriza um ancestral efetivamente rolável sob o dedo.
+      for (var depth = 0; node && node !== document && depth < 12; depth++, node = node.parentElement) {
+        var m = metrics(node);
+        if (m && m.scrollable && m.height >= innerHeight * 0.35) return m;
+      }
       var list = candidates();
       return list.length ? list[0] : null;
     }
@@ -401,7 +414,9 @@
         if (m) result.push({
           tag: m.tag, role: m.role, overflowY: m.overflowY,
           touchAction: m.touchAction, position: m.position,
-          scrollable: m.scrollable, height: m.height
+          scrollable: m.scrollable, height: m.height,
+          clientHeight: m.clientHeight, scrollHeight: m.scrollHeight,
+          scrollTop: Math.round(m.scrollTop), width: m.width
         });
       }
       return result;
@@ -426,7 +441,7 @@
     function tryRecovery(gesture) {
       if (!isForYouPath() || !gesture || !gesture.prevented || Math.abs(gesture.deltaY) < 85 ||
           isInteractive(gesture.target) || modalVisible()) return;
-      var scroller = bestScroller();
+      var scroller = bestScroller(gesture.target);
       if (!scroller) {
         stats.lastRecovery = 'sem contêiner vertical com área rolável';
         return;
@@ -454,6 +469,7 @@
       var t = event.touches[0];
       stats.touchStarts++;
       stats.lastTouchAt = Date.now();
+      lastTouchTarget = event.target;
       activeGesture = {
         target: event.target, startX: t.clientX, startY: t.clientY,
         lastY: t.clientY, deltaY: 0, prevented: false,
