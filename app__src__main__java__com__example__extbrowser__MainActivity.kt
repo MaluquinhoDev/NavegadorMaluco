@@ -2480,8 +2480,10 @@ class MainActivity : ComponentActivity() {
                 fullscreenView = customView
                 fullscreenCallback = callback
                 val decor = window.decorView as FrameLayout
-                decor.addView(customView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-                customView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                decor.addView(customView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply {
+                    gravity = android.view.Gravity.CENTER
+                })
+                applyFullscreenSystemUi(customView)
                 // O navegador nunca entra em PiP: a janela de vídeo tem Activity própria.
             }
             override fun onHideCustomView() { exitFullscreen() }
@@ -2659,6 +2661,33 @@ class MainActivity : ComponentActivity() {
             })
     }
 
+    /**
+     * Reaplica o modo imersivo ao player HTML5/YouTube depois de mudanças
+     * temporárias de foco e de insets, como abrir e fechar a cortina do Android.
+     */
+    private fun applyFullscreenSystemUi(target: View? = fullscreenView) {
+        val decor = window.decorView
+        val flags = View.SYSTEM_UI_FLAG_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        decor.systemUiVisibility = flags
+        target?.systemUiVisibility = flags
+        androidx.core.view.WindowInsetsControllerCompat(window, decor).apply {
+            systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+        target?.post {
+            if (fullscreenView === target) {
+                target.requestLayout()
+                target.invalidate()
+            }
+        }
+    }
+
     private fun exitFullscreen() {
         val v = fullscreenView ?: return
         (v.parent as? android.view.ViewGroup)?.removeView(v)
@@ -2667,6 +2696,9 @@ class MainActivity : ComponentActivity() {
         fullscreenCallback?.onCustomViewHidden()
         fullscreenCallback = null
         updatePipAutoEnter(false)
+        ViewCompat.getWindowInsetsController(window.decorView)
+            ?.show(WindowInsetsCompat.Type.systemBars())
+        window.decorView.systemUiVisibility = 0
     }
 
     // Usa o gerenciador de downloads do Android, sem solicitar acesso irrestrito ao armazenamento.
@@ -7839,8 +7871,18 @@ class MainActivity : ComponentActivity() {
         fullscreenView?.let { it.requestLayout(); it.invalidate() }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // A shade de notificações pode retirar o foco sem encerrar o fullscreen.
+        // Ao devolver o foco à Activity, restaura as barras imersivas e o layout.
+        if (hasFocus && fullscreenView != null) {
+            applyFullscreenSystemUi(fullscreenView)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        if (fullscreenView != null) applyFullscreenSystemUi(fullscreenView)
         browserIsResumed = true
         setBackgroundEndGuard(false)
         handler.removeCallbacks(backgroundMediaTicker)
